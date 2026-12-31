@@ -178,6 +178,14 @@ pub(super) struct Call {
 impl Call {
     /// Starts a conversation about `focus` (or all sessions) and attaches a client.
     pub(super) async fn start(focus: Option<FocusScope>, client_remote: bool) -> Self {
+        Self::start_with(Provider::Xai, focus, client_remote).await
+    }
+
+    pub(super) async fn start_with(
+        provider_id: Provider,
+        focus: Option<FocusScope>,
+        client_remote: bool,
+    ) -> Self {
         let temp = tempfile::tempdir().expect("temp");
         let state = test_state(&temp);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -209,7 +217,6 @@ impl Call {
         let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
             .await
             .expect("connect");
-        let provider_id = Provider::Xai;
         let update = provider_id.session_update(
             "eve",
             &prompt::instructions(focus.as_ref(), "en"),
@@ -286,7 +293,11 @@ impl Call {
     }
 
     /// The next event gxserver sent the provider that `matches`, skipping others.
-    async fn provider_event(&mut self, what: &str, matches: impl Fn(&Value) -> bool) -> Value {
+    pub(super) async fn provider_event(
+        &mut self,
+        what: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Value {
         tokio::time::timeout(WAIT, async {
             loop {
                 let event = self.provider.recv().await.expect("provider channel");
@@ -316,7 +327,7 @@ impl Call {
             .to_string()
     }
 
-    async fn session_update(&mut self) -> Value {
+    pub(super) async fn session_update(&mut self) -> Value {
         self.provider_event("a session.update", |event| {
             event["type"] == "session.update"
         })

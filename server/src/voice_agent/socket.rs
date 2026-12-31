@@ -348,6 +348,32 @@ async fn run_conversation_socket(
                             "focus needs session: \"<projectId>:<sessionId>\" or null.".to_string(),
                         ),
                     },
+                    "screenShare" => match (
+                        value.get("state").and_then(Value::as_str),
+                        value.get("id").and_then(Value::as_str),
+                    ) {
+                        (Some("started"), Some(id)) if !id.is_empty() => {
+                            match super::shared_screen::Source::from_value(&value["source"]) {
+                                Some(source) => Input::ScreenShareStarted {
+                                    id: id.to_string(),
+                                    source,
+                                },
+                                None => Input::BadRequest(
+                                    "screenShare needs source.kind: window, app or display.".to_string(),
+                                ),
+                            }
+                        }
+                        (Some("stopped"), Some(id)) => Input::ScreenShareStopped(id.to_string()),
+                        _ => Input::BadRequest(
+                            "screenShare needs id, and state: started or stopped.".to_string(),
+                        ),
+                    },
+                    "screenFrame" => match super::shared_screen::ClientPicture::from_value(&value) {
+                        Some(picture) => Input::ScreenPicture(picture),
+                        None => Input::BadRequest(
+                            "screenFrame needs id and jpeg: a base64 JPEG of at most 2 MB.".to_string(),
+                        ),
+                    },
                     "confirm" => match (value.get("id").and_then(Value::as_str), value.get("session")) {
                         (Some(id), Some(Value::String(session))) => Input::Confirm {
                             id: id.to_string(),
