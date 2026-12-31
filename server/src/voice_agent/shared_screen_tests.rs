@@ -437,8 +437,13 @@ async fn a_request_about_something_else_takes_no_picture_along() {
     let outcome = tools::run(&state, &sharing_memory(), "send_prompt", &args).await;
     assert!(outcome.ok, "{}", outcome.output);
     let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 1, "no picture was saved");
-    assert_eq!(requests[0].1["text"], "Run the tests.");
+    let to = |path: &str| requests.iter().find(|(got, _)| got == path);
+    assert!(
+        to("/api/saveSessionChatImage").is_none(),
+        "no picture was saved"
+    );
+    let (_, sent) = to("/api/sendSessionChatMessage").expect("the request");
+    assert_eq!(sent["text"], "Run the tests.");
 }
 
 #[tokio::test]
