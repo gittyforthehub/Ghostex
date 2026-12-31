@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ImageSource, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseUpEvent, ObjectFit, ParentElement as _, RenderImage, SharedString,

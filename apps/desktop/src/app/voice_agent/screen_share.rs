@@ -24,6 +24,7 @@ const PERMISSION_NOTICE: &str = "macOS didn't let Ghostex see the screen. Allow 
 const HINT_ENDED: &str = "Screen sharing ended";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum ShareKind {
     Window,
     App,

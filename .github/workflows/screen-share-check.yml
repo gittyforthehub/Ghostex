@@ -75,7 +75,7 @@ jobs:
             GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
-            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo voice-panel || echo "no picture of $state $theme"
+            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo || echo "no picture of $state $theme"
           done; done
           ls -la "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v6
@@ -128,7 +128,7 @@ jobs:
             GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
-            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo voice-panel || echo "no picture of $state $theme"
+            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo || echo "no picture of $state $theme"
           done; done
           ls -la "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v6
@@ -171,6 +171,39 @@ jobs:
       - name: Tests
         working-directory: ${{ matrix.crate }}
         run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast ${{ matrix.tests }}'
+  pictures:
+    if: ${{ contains(github.event.head_commit.message, '[pictures]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { crate: apps/desktop, tests: '-p ghostex-gpui -p ghostex-gx-air-core -p ghostex-gx-client -p ghostex-gx-chat-client --features ghostex-gpui/modal-demo-snapshot' }
+    env:
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache/codecs
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, submodules: false }
+      - run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/zed .dependencies/gpui-component .dependencies/cef-rs
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/zig-global-cache
+          key: ci-ss-linux-deps-${{ matrix.crate == 'apps/desktop' }}-${{ hashFiles('apps/desktop/Cargo.lock') }}
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libasound2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcb1-dev libxkbcommon-x11-dev mesa-vulkan-drivers
+          curl -fsSL https://mise.run | sh
+          "$HOME/.local/bin/mise" install zig@0.17.1
+          Z="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$Z" "$Z" >> "$GITHUB_ENV"
+      - run: tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - working-directory: ${{ matrix.crate }}
+        run: rustup toolchain install --profile minimal
       - name: Pictures of the panel
         if: ${{ !cancelled() && matrix.crate == 'apps/desktop' }}
         working-directory: apps/desktop
@@ -181,7 +214,7 @@ jobs:
             GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
-            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo voice-panel || echo "no picture of $state $theme"
+            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo || echo "no picture of $state $theme"
           done; done
           ls -la "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@v6
