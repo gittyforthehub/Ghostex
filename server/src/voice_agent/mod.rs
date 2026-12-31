@@ -47,6 +47,9 @@ mod registry;
 mod screen;
 mod sessions;
 mod settings_http;
+mod shared_screen;
+#[cfg(test)]
+mod shared_screen_tests;
 mod show;
 mod socket;
 pub(crate) mod speech;

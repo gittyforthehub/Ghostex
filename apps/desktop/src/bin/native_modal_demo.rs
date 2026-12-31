@@ -338,6 +338,8 @@ mod voice_panel_demo;
 #[allow(dead_code)]
 #[path = "../app/voice_agent/panel_layout.rs"]
 mod voice_panel_layout;
+#[path = "../app/voice_agent/panel_screen_share.rs"]
+mod voice_panel_share;
 #[path = "native_modal_demo/web_runtime_prompt.rs"]
 mod web_runtime_prompt_demo;
 #[path = "../app/window/web_runtime_prompt_modal.rs"]

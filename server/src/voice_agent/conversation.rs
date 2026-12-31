@@ -30,6 +30,7 @@ use crate::server::AppState;
 
 mod announcement;
 mod card;
+mod screen_sharing;
 mod sessions_context;
 mod turn_word;
 
@@ -135,6 +136,15 @@ pub(super) enum Input {
         label: String,
         outcome: ToolOutcome,
     },
+    /// The user picked something to share (`shared_screen.rs`); `id` names this share.
+    ScreenShareStarted {
+        id: String,
+        source: super::shared_screen::Source,
+    },
+    /// The share `id` ended: the user stopped it, or the system did.
+    ScreenShareStopped(String),
+    /// What the shared screen looks like now.
+    ScreenPicture(super::shared_screen::ClientPicture),
     /// The user pressed a button on the confirm card `id`: Stop on `Some(session)`, else Cancel.
     Confirm {
         id: String,
@@ -290,6 +300,8 @@ pub(super) struct Conversation {
     /// A call about all sessions says its intro once the model has the session list, or at this
     /// moment without it (`open_with_sessions`).
     intro_waits_until: Option<Instant>,
+    /// The pictures of the shared screen the provider has (`screen_sharing.rs`).
+    screen_items: screen_sharing::ScreenItems,
 }
 
 /// How long after a reply ends gxserver waits for the provider to answer a turn spoken during it
@@ -410,6 +422,7 @@ impl Conversation {
             words_waiting_since: None,
             sessions_context: Default::default(),
             intro_waits_until: None,
+            screen_items: Default::default(),
             diagnostics: CallDiagnostics {
                 client: "unknown".to_string(),
                 client_remote,
@@ -454,6 +467,7 @@ impl Conversation {
 
     async fn finish(&mut self, reason: &'static str, message: &str) {
         registry::remove(&self.id);
+        self.memory.screen().stop(None);
         let details = json!({
             "provider": self.provider.id(),
             "reason": reason,
@@ -580,6 +594,7 @@ impl Conversation {
                         "message": "Another device took over this conversation.",
                     })));
                     let _ = previous.send(ClientFrame::Close);
+                    self.screen_share_stopped(None).await?;
                 }
                 // A call that continued the remembered conversation shows it on every attach; one
                 // that did not offers it only as `memory::offered_at_start` says.
@@ -638,6 +653,8 @@ impl Conversation {
                     if let Some(release) = self.talk.detached(Instant::now()) {
                         self.apply_talk_release(release).await?;
                     }
+                    // The device whose screen it is has gone; it says so again when it is back.
+                    self.screen_share_stopped(None).await?;
                 }
             }
             Input::Audio(bytes) => {
@@ -656,6 +673,11 @@ impl Conversation {
                 }
             }
             Input::ClipTurn(audio) => self.clip_turn(audio).await?,
+            Input::ScreenShareStarted { id, source } => {
+                self.screen_share_started(id, source).await?
+            }
+            Input::ScreenShareStopped(id) => self.screen_share_stopped(Some(&id)).await?,
+            Input::ScreenPicture(picture) => self.memory.screen().add(picture, Instant::now()),
             Input::Text(text) => {
                 let text = text.trim().to_string();
                 if !text.is_empty() {
@@ -663,6 +685,7 @@ impl Conversation {
                     self.memory.note_user_turn();
                     self.words_waiting_since = None;
                     self.typed_turns += 1;
+                    self.memory.screen().turn_started();
                     let item_id = format!("typed-{}", self.typed_turns);
                     self.to_client(json!({"type": "caption", "role": "user", "itemId": item_id, "text": text, "final": true}));
                     if self.response_active {
@@ -980,6 +1003,7 @@ impl Conversation {
         self.outputs_waiting = false;
         self.announcing = false;
         self.set_state("thinking");
+        self.show_shared_screen().await?;
         self.provider_send(json!({"type": "response.create"})).await
     }
 
@@ -1190,6 +1214,7 @@ impl Conversation {
                 self.user_speaking = true;
                 self.last_talk = Instant::now();
                 self.memory.note_user_turn();
+                self.memory.screen().turn_started();
                 // The user talks over a reply still being made: it stops at the provider too, so the
                 // provider can answer this turn (`turn_unanswered`).
                 if self.response_active {
@@ -1257,6 +1282,7 @@ impl Conversation {
             "input_audio_buffer.committed" => {
                 self.memory.note_user_turn();
                 self.turn_unanswered = !self.waits_for_word();
+                self.screen_turn_committed().await?;
             }
             "response.created" => {
                 if self.responses_requested > 0 {
@@ -1351,6 +1377,7 @@ impl Conversation {
                 self.to_client(json!({"type": "caption", "role": "agent", "itemId": item_id, "text": text.trim(), "final": true}));
             }
             "session.updated" => {
+                self.screen_items.session_updated(&event);
                 if let Some(change) = self.voice_change.take() {
                     // xAI's `session.updated` does not echo the voice; only a different one refuses.
                     match self.provider.session_voice(&event) {
@@ -1472,6 +1499,9 @@ impl Conversation {
                         details,
                     );
                     self.voice_answer(&change.voice, "nextConversation", "refused");
+                    return Ok(());
+                }
+                if screen_sharing::is_refused_delete(event_id) {
                     return Ok(());
                 }
                 // A reply gxserver asked for (a push-to-talk turn, a typed one, a tool follow-up) was
@@ -1700,6 +1730,7 @@ impl Conversation {
         } else {
             update["event_id"] = json!(format!("ghostex-scope-{}", self.scope_changes));
         }
+        let update = self.with_shared_screen(update);
         self.provider_send(update).await?;
         self.to_client(json!({"type": "focus", "focus": view}));
         // A call widened while nothing goes on gets the list ahead of the reply to widening; one
@@ -1748,6 +1779,7 @@ impl Conversation {
         let update = self
             .provider
             .with_voice(&self.session_update, &voice, &event_id);
+        let update = self.with_shared_screen(update);
         self.provider_send(update).await?;
         self.voice_change = Some(VoiceChange {
             voice,
@@ -1794,7 +1826,7 @@ impl Conversation {
                 .provider
                 .waiting_for_turn_word(self.session_update.clone());
         }
-        let update = self.session_update.clone();
+        let update = self.with_shared_screen(self.session_update.clone());
         self.provider_send(update).await?;
         if push_to_talk || dropped {
             // What the microphone sent so far was for the other mode's turn.
@@ -1833,6 +1865,8 @@ impl Conversation {
             "callMode": if self.push_to_talk { "pushToTalk" } else { "regular" },
             // This gxserver switches a running call when the call mode is saved (`callMode` frames).
             "callModeLive": true,
+            // This gxserver takes `screenShare` and `screenFrame` frames (`shared_screen.rs`).
+            "screenShare": true,
             "resumed": resumed,
             "memoryContinued": !self.started_focused && self.call_log.continued(),
             "memory": memory,
@@ -1874,6 +1908,7 @@ impl Conversation {
                     .await?;
                 self.user_speaking = true;
                 self.last_talk = Instant::now();
+                self.memory.screen().turn_started();
                 self.set_state("userSpeaking");
                 Ok(())
             }
@@ -1937,6 +1972,7 @@ impl Conversation {
             .await?;
         self.last_talk = Instant::now();
         self.memory.note_user_turn();
+        self.memory.screen().turn_started();
         for piece in audio.chunks(CLIP_PIECE_BYTES) {
             let audio = base64::engine::general_purpose::STANDARD.encode(piece);
             self.provider_send(json!({"type": "input_audio_buffer.append", "audio": audio}))
@@ -1967,6 +2003,7 @@ impl Conversation {
 
     /// Forgets the audio of a hold that will not be answered.
     async fn drop_held_turn(&mut self) -> Result<(), Ended> {
+        self.memory.screen().turn_dropped();
         self.provider_send(json!({"type": "input_audio_buffer.clear"}))
             .await?;
         if self.push_to_talk {
