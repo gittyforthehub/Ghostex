@@ -397,10 +397,12 @@ Real-time spoken assistant (xAI Grok Voice or OpenAI GPT Realtime) to monitor se
 - **Open / enable**: Built-in extension, **on by default** (**Settings > Extensions**, `voiceAgentHidden`). Add an API key (or OpenAI Codex ChatGPT sign-in) in **Settings > Voice Agent**. Start/stop via header `⋯ > Voice Call` (pinnable headset), `Option+Ctrl+V` (`Ctrl+Alt+Shift+V` Win/Linux), or phone bottom-bar **Voice**.
 - **Key capabilities**: **All-sessions** (tracks up to 25 local + remote sessions) or **Single-session** calls (can widen mid-call); **Regular** hands-free mode (waits for turn words like `"reply"`/`"over"` or pause) or **Push-to-talk**; 1×–2× speed, live captions, echo cancellation, conversation memory, granular **Read-out** privacy controls (Questions/Diffs/Commands/Code/Paths/Long answers), and mobile background calls (iOS CallKit/Dynamic Island, Android notification, CarPlay/Bluetooth).
   - **"Who is waiting on me?"** names what the pink dot counts: open questions, coordinator cards, Needs you to-dos and approvals only you can give. It reads the cards out when asked (not with Questions set to Omit); you answer those in the app.
+  - **Share your screen** (macOS app): the call panel's screen button opens the system picker (a window, an app's windows or a display); point and talk, and the request goes to the session with a description and a picture. The panel shows what is shared; the button stops it, and so does hanging up. No sound is shared, no video is stored.
 - **CLI & settings**: `ghostex voice --help`. Settings: `voiceAgentHidden`, `voiceAgentProvider`, `voiceAgentCallMode`, `voiceAgentSpeed`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentMemory`, `voiceAgentRead*`.
 - **Gotchas**:
   - Grok Voice **Regular** mode bills full connected time (~$0.08/min even muted); Push-to-talk bills spoken audio only. OpenAI Realtime bills audio only in both modes.
   - The six `voiceAgentRead*` privacy keys are UI-only and cannot be changed via `ghostex settings set`.
+  - Grok Voice can't see pictures: Grok's text model looks at the shared screen for it, with the same xAI key (billed as text). A session on another computer than the call's gets the description without the picture.
 
 ---
 
