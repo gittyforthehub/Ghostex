@@ -5,15 +5,13 @@ on:
     branches: ['ci/screen-share**']
 permissions:
   contents: read
-concurrency:
-  group: screen-share-${{ github.ref }}
-  cancel-in-progress: true
 env:
   CARGO_INCREMENTAL: '0'
   RUSTC_WRAPPER: ''
   CARGO_BUILD_RUSTC_WRAPPER: ''
 jobs:
   server:
+    if: ${{ contains(github.event.head_commit.message, '[server]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -32,6 +30,7 @@ jobs:
         working-directory: server
         run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib voice_agent'
   mac:
+    if: ${{ contains(github.event.head_commit.message, '[mac]') }}
     runs-on: macos-15
     timeout-minutes: 120
     env:

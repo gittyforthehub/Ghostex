@@ -350,7 +350,7 @@ fn fake_gxserver(state: &AppState) -> Requests {
 /// A running chat to hand a request to, as its ref.
 fn stored_session(state: &AppState) -> String {
     let db = crate::storage::open_gxserver_database(&state.paths).unwrap();
-    let repository = crate::domain_state::DomainRepository::new(&db, &state.metadata.server_id);
+    let repository = crate::domain::DomainRepository::new(&db, &state.metadata.server_id);
     let project = repository
         .create_project(
             json!({"name": "Docs", "path": state.paths.root_dir})
