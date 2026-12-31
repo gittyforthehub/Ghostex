@@ -106,7 +106,7 @@ jobs:
         run: |
           xcrun --show-sdk-version
           command -v cmake ninja || true
-          tooling/release-gpui/retry.sh 3 5 -- brew install --skip-post-install x264 opus nasm cmake ninja || true
+          tooling/release-gpui/retry.sh 3 5 -- env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install --skip-post-install x264 opus nasm ninja || true
           curl -fsSL https://mise.run | sh
           "$HOME/.local/bin/mise" install zig@0.17.1
           Z="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
