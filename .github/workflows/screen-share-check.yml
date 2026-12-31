@@ -1,0 +1,84 @@
+# Throwaway: compiles and tests the screen-sharing branch. Builds nothing that is published.
+name: Screen share check
+on:
+  push:
+    branches: ['ci/screen-share**']
+permissions:
+  contents: read
+concurrency:
+  group: screen-share-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: '0'
+  RUSTC_WRAPPER: ''
+  CARGO_BUILD_RUSTC_WRAPPER: ''
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, submodules: false }
+      - run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- apps/mobile/app
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ci-ss-server-reg-${{ hashFiles('server/Cargo.lock') }}
+      - working-directory: server
+        run: rustup toolchain install --profile minimal
+      - name: Voice agent tests
+        working-directory: server
+        run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib voice_agent'
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CEF_PATH: ${{ github.workspace }}/apps/desktop/build/cef-cache
+      ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, submodules: false }
+      - run: tooling/release-gpui/retry.sh 3 5 -- git submodule update --init --depth=1 -- .dependencies/zed .dependencies/gpui-component .dependencies/cef-rs
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/zig-global-cache
+            apps/desktop/build/cef-cache
+          key: ci-ss-mac-deps-${{ hashFiles('apps/desktop/Cargo.lock') }}
+      - name: Tools
+        run: |
+          xcrun --show-sdk-version
+          command -v cmake ninja || true
+          tooling/release-gpui/retry.sh 3 5 -- brew install ninja || true
+          curl -fsSL https://mise.run | sh
+          "$HOME/.local/bin/mise" install zig@0.17.1
+          Z="$HOME/.local/share/mise/installs/zig/0.17.1/bin/zig"
+          printf 'ZIG=%s\nGHOSTEX_ZIG=%s\n' "$Z" "$Z" >> "$GITHUB_ENV"
+      - run: tooling/release-gpui/fetch-zig-deps.sh ghostty
+      - working-directory: apps/desktop
+        run: rustup toolchain install --profile minimal
+      - name: Voice agent tests
+        id: tests
+        working-directory: apps/desktop
+        run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p ghostex-gpui --bin ghostex-gpui voice_agent'
+      - name: Pictures of the panel
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        run: |
+          cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
+          mkdir -p "$RUNNER_TEMP/pictures"
+          for theme in dark light; do for state in regular share sharing share-denied; do
+            GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
+            GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
+            GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
+            perl -e 'alarm 60; exec @ARGV' target/debug/native-modal-demo voice-panel || echo "no picture of $state $theme"
+          done; done
+          ls -la "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() }}
+        with: { name: pictures, path: '${{ runner.temp }}/pictures', if-no-files-found: warn }
