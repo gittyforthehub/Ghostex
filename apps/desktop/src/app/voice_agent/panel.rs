@@ -1,6 +1,7 @@
 //! The voice panel: a small native child window, first under the work area header's top right,
 //! that shows the open conversation's state, live captions and tool lines, the voice (click it to
-//! pick another) and the speaking speed, with Mute, Mute voice, Stop talking and Hang up, and says
+//! pick another) and the speaking speed, with Mute, Mute voice, Share your screen, Stop talking and
+//! Hang up, and says
 //! why a conversation stopped.
 //!
 //! CDXC:VoiceMode 2026-11-11 DECISION: User: "Please add an audio button to mute the speaking of the voice agent. It should sit next to the existing mute button. Also, make these two buttons show as just an icon with a tooltip for each, and use an icon that changes when the toggle state flips." The footer starts with two 28px icon-only toggles, the microphone (microphone / microphone-off, "Mute microphone" / "Unmute microphone") and the agent's voice (volume / volume-off, "Mute voice" / "Unmute voice"), then the hold button. Muted is a soft red tint with a red icon, never a dark fill on glass. The voice mute is the desktop's alone: the agent's audio still comes (captions, the reply's timing and the cut at an interruption follow gxserver's clock) and is not played; unmuting speaks from the next reply, nothing skipped is replayed. It lasts for the call, so a mute forgotten after one call never leaves the next one silent. The header's "Muted" stays the microphone's; the tinted toggle is the voice mute's only sign.
@@ -59,6 +60,8 @@ mod focus_strip;
 mod input;
 #[path = "panel_layout.rs"]
 pub(crate) mod layout;
+#[path = "panel_screen_share.rs"]
+pub(crate) mod share;
 
 use controls::{ControlColors, HoldLook, StripContent};
 use layout::ResizeEdge;
@@ -196,6 +199,9 @@ struct PanelSnapshot {
     /// isn't this one.
     focus: Option<VoiceFocus>,
     machine_name: Option<String>,
+    /// The screen share's button and strip, and why the last one could not start.
+    share: share::ShareLook,
+    share_notice: Option<share::ShareNotice>,
 }
 
 /// A drag of the panel by its header (`edge` is `None`) or a resize by an edge or corner: where
@@ -382,18 +388,25 @@ impl GhostexGpuiApp {
             }
             return;
         }
-        if let Some(panel) = self.voice_agent.panel {
-            let snapshot = self.voice_panel_snapshot();
-            let updated = panel.update(cx, |panel, _, cx| {
+        if self.refresh_voice_agent_panel(cx) {
+            return;
+        }
+        self.voice_agent.panel = None;
+        self.open_voice_agent_panel_window(cx);
+    }
+
+    /// Draws the open panel again; false when it is not open.
+    pub(super) fn refresh_voice_agent_panel(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let Some(panel) = self.voice_agent.panel else {
+            return false;
+        };
+        let snapshot = self.voice_panel_snapshot();
+        panel
+            .update(cx, |panel, _, cx| {
                 panel.receive(snapshot);
                 cx.notify();
-            });
-            if updated.is_ok() {
-                return;
-            }
-            self.voice_agent.panel = None;
-        }
-        self.open_voice_agent_panel_window(cx);
+            })
+            .is_ok()
     }
 
     fn open_voice_agent_panel_window(&mut self, cx: &mut gpui::Context<Self>) {
@@ -688,6 +701,10 @@ impl GhostexGpuiApp {
                 .machine_name
                 .clone()
                 .filter(|_| !agent.machine.is_local()),
+            share: agent
+                .screen
+                .look(agent.takes_screen && agent.phase == VoicePhase::Live),
+            share_notice: agent.screen.notice().filter(|_| agent.active()),
         }
     }
 }
@@ -752,6 +769,11 @@ fn move_voice_panel_window(
 enum PanelAction {
     Mute,
     MuteVoice,
+    /// The share button: opens the system's picker, or stops the share.
+    ShareScreen,
+    /// The share notice's way to where macOS allows it, and its Dismiss.
+    OpenScreenSettings,
+    DismissShareNotice,
     StopTalking,
     HangUp,
     Close,
@@ -860,6 +882,13 @@ impl VoicePanelWindow {
                 PanelAction::ToggleMemoryDetails => app.toggle_voice_agent_memory_details(cx),
                 PanelAction::Mute => app.toggle_voice_agent_mute(cx),
                 PanelAction::MuteVoice => app.toggle_voice_agent_voice_mute(cx),
+                PanelAction::ShareScreen => app.toggle_voice_agent_screen_share(cx),
+                PanelAction::OpenScreenSettings => {
+                    let _ = crate::app::helpers::titlebar::urls_and_sessions::gpui_open_url(
+                        crate::app::helpers::os_cli::process_and_constants::GPUI_MACOS_SCREEN_RECORDING_PREFERENCES_URL,
+                    );
+                }
+                PanelAction::DismissShareNotice => app.dismiss_voice_agent_share_notice(cx),
                 PanelAction::StopTalking => app.interrupt_voice_agent(cx),
                 PanelAction::HangUp => app.hang_up_voice_agent(cx),
                 PanelAction::Close => app.close_voice_agent_panel(cx),
@@ -1439,6 +1468,29 @@ impl VoicePanelWindow {
         })
     }
 
+    fn share_notice(
+        &self,
+        snapshot: &PanelSnapshot,
+        colors: &PanelColors,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let panel = cx.entity().downgrade();
+        let run = move |action: PanelAction| {
+            let panel = panel.clone();
+            move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = panel.update(cx, |this, cx| this.run(action.clone(), cx));
+            }
+        };
+        snapshot.share_notice.as_ref().map(|notice| {
+            share::share_notice(
+                notice,
+                colors.controls(),
+                run(PanelAction::OpenScreenSettings),
+                run(PanelAction::DismissShareNotice),
+            )
+        })
+    }
+
     /// Ends a held Talk when the mouse is released anywhere, the button or not.
     fn talk_release_listener(&self, cx: &mut Context<Self>) -> AnyElement {
         let panel = cx.entity().downgrade();
@@ -2001,6 +2053,14 @@ impl VoicePanelWindow {
                     cx,
                 ));
                 left.push(self.hold_button(snapshot, colors, cx));
+                let panel = cx.entity().downgrade();
+                left.extend(share::share_button(
+                    &snapshot.share,
+                    colors.controls(),
+                    move |_, cx| {
+                        let _ = panel.update(cx, |this, cx| this.run(PanelAction::ShareScreen, cx));
+                    },
+                ));
                 right.push(self.button(
                     "voice-panel-hang-up",
                     ICON_HANG_UP,
@@ -2121,6 +2181,8 @@ impl Render for VoicePanelWindow {
             .child(gpui_base::TextSelectionLayer)
             .child(self.header(snapshot, &colors, cx))
             .children(self.focus_strip(snapshot, &colors, cx))
+            .children(share::share_strip(&snapshot.share, colors.controls()))
+            .children(self.share_notice(snapshot, &colors, cx))
             .child(self.body(snapshot, &colors, cx))
             .when(
                 matches!(snapshot.phase, VoicePhase::Starting | VoicePhase::Live),
