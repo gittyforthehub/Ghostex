@@ -263,6 +263,13 @@ impl Provider {
         update
     }
 
+    /// Whether the voice model itself takes pictures (`input_image` items). OpenAI's Realtime
+    /// reference documents them (PNG and JPEG data URIs); Grok Voice ignores them
+    /// (`shared_screen::look_request`).
+    pub(super) fn sees_pictures(self) -> bool {
+        matches!(self, Self::OpenAi)
+    }
+
     /// The voice a `session.updated` event says the session now speaks with.
     pub(super) fn session_voice(self, event: &Value) -> Option<String> {
         let pointer = match self {
