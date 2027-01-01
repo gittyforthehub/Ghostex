@@ -78,6 +78,7 @@ fn turning_it_off_hides_its_page_and_keeps_dictations_keys_and_history() {
         "voiceAgentOpenaiKey",
         "voiceAgentXaiVoice",
         "voiceAgentOpenaiVoice",
+        "voiceAgentOpenaiLiveVoice",
         "voiceAgentSpeed",
         "voiceAgentCallMode",
         "voiceAgentMemory",

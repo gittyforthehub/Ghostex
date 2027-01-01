@@ -37,7 +37,7 @@ impl VoiceAgentTab {
                 .map(|(_, field)| (field.to_string(), json!("")))
                 .collect();
             let likely = json!({
-                "voices": { "xai": "", "openai": "" },
+                "voices": { "xai": "", "openai": "", "openai-live": "" },
                 "speed": 1.0,
                 "waitForReply": false,
                 "readOut": levels,
@@ -49,11 +49,7 @@ impl VoiceAgentTab {
                 self.remote_status.clone().unwrap_or_default(),
             )
         };
-        let key_provider = if provider_id == "openai" {
-            Provider::OpenAi
-        } else {
-            Provider::Xai
-        };
+        let key_provider = Provider::of(&provider_id);
         let mut rows = Vec::new();
         if search.row_visible("provider", PROVIDER)
             && let Some(row) = self.remote_provider_row(p, name, &provider_id, window, cx)
@@ -89,10 +85,7 @@ impl VoiceAgentTab {
             }
         }
         // The chosen provider's voice, as its gxserver lists them.
-        let voice_key = match key_provider {
-            Provider::Xai => XAI_VOICE,
-            Provider::OpenAi => OPENAI_VOICE,
-        };
+        let voice_key = voice_row(&provider_id);
         if search.row_visible("provider", voice_key)
             && let Some(voice) = status["voices"][provider_id.as_str()].as_str()
         {
@@ -305,7 +298,7 @@ impl VoiceAgentTab {
             .filter(|option| offered.is_none_or(|offered| offered.contains(&option.value.as_str())))
             .collect();
         let coming = self.unread();
-        let spec = if coming && matches!(key, XAI_VOICE | OPENAI_VOICE) {
+        let spec = if coming && matches!(key, XAI_VOICE | OPENAI_VOICE | OPENAI_LIVE_VOICE) {
             // Its name says which provider it is.
             RowSpec::coming_row(2)
         } else {

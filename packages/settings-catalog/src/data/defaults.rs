@@ -808,6 +808,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("freefallTargetApp", J::Str("")),
     ("voiceAgentXaiVoice", J::Str("lux")),
     ("voiceAgentOpenaiVoice", J::Str("marin")),
+    ("voiceAgentOpenaiLiveVoice", J::Str("marin")),
     ("voiceAgentSpeed", J::Str("1")),
     ("voiceAgentCallMode", J::Str("regular")),
     // On: a Regular call answers once the user says one of the call language's turn words (server/src/voice_agent/keys.rs).

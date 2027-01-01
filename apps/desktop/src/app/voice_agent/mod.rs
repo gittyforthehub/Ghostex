@@ -13,6 +13,8 @@
 //!   `audio_cpal.rs` on Windows and Linux with `aec.rs` (echo cancellation) and `stretch.rs` (speed);
 //!   `test_mic.rs` the developer-only WAV feed that stands in for the microphone.
 //! - `conversation.rs`: the conversation the work area header's Voice button starts and ends.
+//! - `live_page.rs`: a GPT-Live call on the Mac, whose sound and shared screen go through a page of
+//!   its own (`live_page.html`).
 //! - `panel.rs`: the panel that shows it (`panel_controls.rs` its hold button and Stop talking
 //!   pill), `rows.rs` what gxserver's frames make of its rows;
 //! - `hold_to_talk.rs`: holding to talk with the panel's button, Space or the Hold to Talk hotkey.
@@ -44,6 +46,7 @@ pub(crate) mod header_button;
 pub(crate) mod hex_open;
 pub(crate) mod hold_to_talk;
 mod level_meter;
+pub(crate) mod live_page;
 pub(crate) mod memory;
 pub(crate) mod microphones;
 pub(crate) mod panel;

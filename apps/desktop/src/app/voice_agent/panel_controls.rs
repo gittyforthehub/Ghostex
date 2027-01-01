@@ -140,6 +140,8 @@ pub(crate) const ICON_MIC: &str = "titlebar/microphone.svg";
 pub(crate) const ICON_MIC_OFF: &str = "titlebar/microphone-off.svg";
 pub(crate) const ICON_VOICE: &str = "titlebar/volume.svg";
 pub(crate) const ICON_VOICE_OFF: &str = "titlebar/volume-off.svg";
+const ICON_SHARE: &str = "titlebar/screen-share.svg";
+const ICON_SHARE_STOP: &str = "titlebar/screen-share-off.svg";
 
 /// The microphone toggle's icon and tooltip: the icon shows the state, the tooltip what a click does.
 pub(crate) fn mic_toggle(muted: bool) -> (&'static str, &'static str) {
@@ -157,6 +159,59 @@ pub(crate) fn voice_toggle(voice_muted: bool) -> (&'static str, &'static str) {
     } else {
         (ICON_VOICE, "Mute voice")
     }
+}
+
+/// The share toggle's icon and tooltip. That the screen is shared shows in the strip, so the button
+/// never takes the mutes' red.
+pub(crate) fn share_toggle(sharing: bool) -> (&'static str, &'static str) {
+    if sharing {
+        (ICON_SHARE_STOP, "Stop sharing")
+    } else {
+        (ICON_SHARE, "Share your screen")
+    }
+}
+
+/// Shown for as long as the screen is shared, whatever else the panel shows: a small live
+/// `picture`, "Sharing your screen" and what is shared, as the system names it.
+pub(crate) fn share_strip(title: &str, picture: AnyElement, colors: ControlColors) -> AnyElement {
+    let title = crate::app::screenshot_mode::masked_string(title.to_string());
+    h_flex()
+        .id("voice-panel-sharing")
+        .role(gpui::Role::Status)
+        .aria_label(SharedString::new_static("Sharing your screen"))
+        .flex_shrink_0()
+        .px(px(12.0))
+        .py(px(7.0))
+        .gap(px(10.0))
+        .items_center()
+        .border_b_1()
+        .border_color(colors.border)
+        .child(
+            div()
+                .w(px(72.0))
+                .h(px(45.0))
+                .flex_none()
+                .bg(colors.ink.opacity(0.08))
+                .child(picture),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(colors.text)
+                .child("Sharing your screen")
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(colors.muted)
+                        .child(title),
+                ),
+        )
+        .into_any_element()
 }
 
 /// One of the panel's two mute toggles (the microphone and the agent's voice): 28px and icon only

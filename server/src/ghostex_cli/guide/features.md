@@ -392,14 +392,16 @@ Bidirectional bridge with xAI's external **Grok Bot** app so you can steer local
 
 ## Voice agent
 
-Real-time spoken assistant (xAI Grok Voice or OpenAI GPT Realtime) to monitor sessions, hear replies, send/draft prompts, stop turns, answer questions/approvals, and start agents across local and connected computers.
+Real-time spoken assistant (xAI Grok Voice, OpenAI GPT Realtime or GPT Live) to monitor sessions, hear replies, send/draft prompts, stop turns, answer questions/approvals, and start agents across local and connected computers.
 
 - **Open / enable**: Built-in extension, **on by default** (**Settings > Extensions**, `voiceAgentHidden`). Add an API key (or OpenAI Codex ChatGPT sign-in) in **Settings > Voice Agent**. Start/stop via header `⋯ > Voice Call` (pinnable headset), `Option+Ctrl+V` (`Ctrl+Alt+Shift+V` Win/Linux), or phone bottom-bar **Voice**.
 - **Key capabilities**: **All-sessions** (tracks up to 25 local + remote sessions) or **Single-session** calls (can widen mid-call); **Regular** hands-free mode (waits for turn words like `"reply"`/`"over"` or pause) or **Push-to-talk**; 1×–2× speed, live captions, echo cancellation, conversation memory, granular **Read-out** privacy controls (Questions/Diffs/Commands/Code/Paths/Long answers), and mobile background calls (iOS CallKit/Dynamic Island, Android notification, CarPlay/Bluetooth).
+  - **Share your screen** (Mac, GPT Live): press the screen button in the call panel, pick a window or a display in the macOS picker, then point and talk ("make this sidebar narrower"). The panel shows a small live picture while sharing; the same button or hanging up stops it. No sound is shared.
   - **"Who is waiting on me?"** names what the pink dot counts: open questions, coordinator cards, Needs you to-dos and approvals only you can give. It reads the cards out when asked (not with Questions set to Omit); you answer those in the app.
 - **CLI & settings**: `ghostex voice --help`. Settings: `voiceAgentHidden`, `voiceAgentProvider`, `voiceAgentCallMode`, `voiceAgentSpeed`, `voiceAgentLanguage`, `voiceAgentTurnWords`, `voiceAgentMemory`, `voiceAgentRead*`.
 - **Gotchas**:
-  - Grok Voice **Regular** mode bills full connected time (~$0.08/min even muted); Push-to-talk bills spoken audio only. OpenAI Realtime bills audio only in both modes.
+  - Grok Voice **Regular** mode bills full connected time (~$0.08/min even muted); Push-to-talk bills spoken audio only. OpenAI Realtime bills audio only in both modes. GPT Live bills every connected minute in both modes (~$0.05/min, ~$0.07 while the screen is shared).
+  - **Share your screen** needs the Mac app and the OpenAI GPT Live provider. Other providers, Windows, Linux, the web app and the phone have no share button; GPT Live itself works there as sound only. Your coding agent gets what you asked for in words, not a picture.
   - The six `voiceAgentRead*` privacy keys are UI-only and cannot be changed via `ghostex settings set`.
 
 ---

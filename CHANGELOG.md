@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **GPT Live for voice calls, and it can see your screen (Mac).** Pick **OpenAI GPT Live** in Settings > Voice Agent. In the call, press the screen button and pick a window or a display, then point and talk: "make this sidebar narrower". The voice agent sees it live and tells your agent what to change in words. Press the button again to stop; hanging up stops it too.
 - **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Updates**, a new menu that also has **Check for Updates** and **Update Settings**. Classic and Bots mode show a blue button in the top bar instead.
 - **See what's new before you update.** The Update button now shows the same pictures and summary of the coming version, starting with the next update.
 - **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the five versions before. Your data is copied first, and your chats and projects stay.

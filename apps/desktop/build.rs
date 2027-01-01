@@ -1579,6 +1579,13 @@ fn main() {
         .file(gpui_voice_audio)
         .compile("ghostex_gpui_voice_audio");
 
+    // The page that carries a GPT-Live call (app/voice_agent/live_page.rs).
+    let gpui_voice_page = manifest_dir.join("native/macos/GpuiVoicePage.m");
+    println!("cargo:rerun-if-changed={}", gpui_voice_page.display());
+    gpui_macos_objc_build()
+        .file(gpui_voice_page)
+        .compile("ghostex_gpui_voice_page");
+
     // Read aloud's speaker: AVSpeechSynthesizer (app/read_aloud/macos.rs).
     let gpui_read_aloud = manifest_dir.join("native/macos/GpuiReadAloud.m");
     println!("cargo:rerun-if-changed={}", gpui_read_aloud.display());

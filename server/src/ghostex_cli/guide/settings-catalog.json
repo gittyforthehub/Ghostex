@@ -18004,7 +18004,7 @@
     {
       "key": "voiceAgentProvider",
       "title": "Voice provider",
-      "subtitle": "Which realtime voice model you talk to: xAI Grok Voice or OpenAI GPT Realtime. Both are billed by the provider while a conversation is open. It doesn't follow Dictation's engine: dictation can stay on Hex while calls use xAI or OpenAI.",
+      "subtitle": "Which realtime voice model you talk to: xAI Grok Voice, OpenAI GPT Realtime or OpenAI GPT Live. Each is billed by the provider while a conversation is open. On a Mac, a GPT Live call can also see a window or display you share with it. It doesn't follow Dictation's engine: dictation can stay on Hex while calls use xAI or OpenAI.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "provider",
@@ -18019,6 +18019,10 @@
         {
           "label": "OpenAI GPT Realtime",
           "value": "openai"
+        },
+        {
+          "label": "OpenAI GPT Live",
+          "value": "openai-live"
         }
       ],
       "agentWritable": true
@@ -18037,7 +18041,7 @@
     {
       "key": "voiceAgentOpenaiKey",
       "title": "OpenAI API key",
-      "subtitle": "Shown under the provider when it is OpenAI GPT Realtime. Dictation uses the same key when its engine is OpenAI. Kept encrypted on this computer and never shown again after you save it. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead. When Codex is signed in with ChatGPT on this computer, Use my ChatGPT sign-in uses that sign-in instead of a key.",
+      "subtitle": "Shown under the provider when it is OpenAI GPT Realtime or GPT Live. Dictation uses the same key when its engine is OpenAI. Kept encrypted on this computer and never shown again after you save it. With a 1Password account added in Settings > Secrets, paste an op://vault/item/field reference instead. When Codex is signed in with ChatGPT on this computer, Use my ChatGPT sign-in uses that sign-in instead of a key.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "provider",
@@ -18226,9 +18230,179 @@
       "agentWritable": true
     },
     {
+      "key": "voiceAgentOpenaiLiveVoice",
+      "title": "GPT Live voice",
+      "subtitle": "The voice GPT Live speaks with.",
+      "tab": "voiceAgent",
+      "tabTitle": "Voice Agent",
+      "section": "provider",
+      "sectionTitle": "Provider and voice",
+      "type": "enum",
+      "default": "marin",
+      "options": [
+        {
+          "label": "Marin",
+          "value": "marin"
+        },
+        {
+          "label": "Yomna",
+          "value": "yomna"
+        },
+        {
+          "label": "Nader",
+          "value": "nader"
+        },
+        {
+          "label": "Pearl",
+          "value": "pearl"
+        },
+        {
+          "label": "Quartz",
+          "value": "quartz"
+        },
+        {
+          "label": "Ripple",
+          "value": "ripple"
+        },
+        {
+          "label": "Halo",
+          "value": "halo"
+        },
+        {
+          "label": "Vesper",
+          "value": "vesper"
+        },
+        {
+          "label": "Aabha",
+          "value": "aabha"
+        },
+        {
+          "label": "Willow",
+          "value": "willow"
+        },
+        {
+          "label": "Stone",
+          "value": "stone"
+        },
+        {
+          "label": "Gleam",
+          "value": "gleam"
+        },
+        {
+          "label": "Meridian",
+          "value": "meridian"
+        },
+        {
+          "label": "Bossa",
+          "value": "bossa"
+        },
+        {
+          "label": "Tempo",
+          "value": "tempo"
+        },
+        {
+          "label": "Beacon",
+          "value": "beacon"
+        },
+        {
+          "label": "Delta",
+          "value": "delta"
+        },
+        {
+          "label": "Cinder",
+          "value": "cinder"
+        },
+        {
+          "label": "Calandria",
+          "value": "calandria"
+        },
+        {
+          "label": "Compas",
+          "value": "compas"
+        },
+        {
+          "label": "Hornero",
+          "value": "hornero"
+        },
+        {
+          "label": "Luciernaga",
+          "value": "luciernaga"
+        },
+        {
+          "label": "Destello",
+          "value": "destello"
+        },
+        {
+          "label": "Senda",
+          "value": "senda"
+        },
+        {
+          "label": "Lino",
+          "value": "lino"
+        },
+        {
+          "label": "Nuri",
+          "value": "nuri"
+        },
+        {
+          "label": "Juni",
+          "value": "juni"
+        },
+        {
+          "label": "Flitz",
+          "value": "flitz"
+        },
+        {
+          "label": "Brise",
+          "value": "brise"
+        },
+        {
+          "label": "Sillage",
+          "value": "sillage"
+        },
+        {
+          "label": "Nira",
+          "value": "nira"
+        },
+        {
+          "label": "Harema",
+          "value": "harema"
+        },
+        {
+          "label": "Shida",
+          "value": "shida"
+        },
+        {
+          "label": "Noeul",
+          "value": "noeul"
+        },
+        {
+          "label": "Sandeul",
+          "value": "sandeul"
+        },
+        {
+          "label": "Bailin",
+          "value": "bailin"
+        },
+        {
+          "label": "Tanyang",
+          "value": "tanyang"
+        },
+        {
+          "label": "Yaz",
+          "value": "yaz"
+        },
+        {
+          "label": "Orkun",
+          "value": "orkun"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "voiceAgentSpeed",
       "title": "Speaking speed",
-      "subtitle": "How fast the voice agent talks, from normal speed to twice as fast. The voice keeps its pitch, and the speed menu next to the voice in the voice panel changes it too, even mid-sentence.",
+      "subtitle": "How fast the voice agent talks, from normal speed to twice as fast. The voice keeps its pitch, and the speed menu next to the voice in the voice panel changes it too, even mid-sentence. GPT Live always talks at normal speed.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "provider",
@@ -18278,7 +18452,7 @@
     {
       "key": "voiceAgentCallMode",
       "title": "Call mode",
-      "subtitle": "Regular calls listen hands-free; on Grok they're billed for the whole time the call is connected, quiet and muted time included (about $0.08 a minute). Push-to-talk calls listen only while you hold the talk button next to Mute (or Space, or the Hold to Talk hotkey); on Grok you pay only for the audio you send and the agent's replies. In a muted Regular call, holding it unmutes you for as long as you hold. GPT Realtime bills only audio in both modes. A change during a call switches that call at once; the gear in the voice panel changes it too.",
+      "subtitle": "Regular calls listen hands-free; on Grok they're billed for the whole time the call is connected, quiet and muted time included (about $0.08 a minute). Push-to-talk calls listen only while you hold the talk button next to Mute (or Space, or the Hold to Talk hotkey); on Grok you pay only for the audio you send and the agent's replies. In a muted Regular call, holding it unmutes you for as long as you hold. GPT Realtime bills only audio in both modes. GPT Live bills every minute the call is open in both modes (about $0.05, and $0.07 while you share your screen). A change during a call switches that call at once; the gear in the voice panel changes it too.",
       "tab": "voiceAgent",
       "tabTitle": "Voice Agent",
       "section": "provider",
