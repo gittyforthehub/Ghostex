@@ -48,6 +48,7 @@ const SAVE_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER: &str = "voiceAgentProvider";
 const XAI_VOICE: &str = "voiceAgentXaiVoice";
 const OPENAI_VOICE: &str = "voiceAgentOpenaiVoice";
+const OPENAI_LIVE_VOICE: &str = "voiceAgentOpenaiLiveVoice";
 const SPEED: &str = "voiceAgentSpeed";
 const CALL_MODE: &str = "voiceAgentCallMode";
 const WAIT_FOR_REPLY: &str = "voiceAgentWaitForReply";
@@ -107,15 +108,29 @@ pub(super) enum Provider {
 
 /// The setting of the voice that Talk speaks with now, and the voices to pick from.
 pub(crate) fn voice_choice(values: &SettingsValues) -> Option<(&'static str, Vec<SettingOption>)> {
-    let key = match values.string(PROVIDER) == Provider::OpenAi.id() {
-        true => OPENAI_VOICE,
-        false => XAI_VOICE,
-    };
+    let key = voice_row(values.string(PROVIDER).as_str());
     let (.., voices) = VoiceAgentTab::catalog_row(key)?;
     Some((key, voices))
 }
 
+/// The voice setting of a `voiceAgentProvider` value.
+fn voice_row(provider: &str) -> &'static str {
+    match provider {
+        "openai" => OPENAI_VOICE,
+        "openai-live" => OPENAI_LIVE_VOICE,
+        _ => XAI_VOICE,
+    }
+}
+
 impl Provider {
+    /// The account whose key a `voiceAgentProvider` value uses.
+    fn of(provider: &str) -> Self {
+        match provider {
+            "openai" | "openai-live" => Provider::OpenAi,
+            _ => Provider::Xai,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Provider::Xai => "xai",
@@ -1169,23 +1184,13 @@ impl VoiceAgentTab {
             return blocks;
         }
         let provider = values.string(PROVIDER);
-        let key_provider = if provider == "openai" {
-            Provider::OpenAi
-        } else {
-            Provider::Xai
-        };
+        let key_provider = Provider::of(provider.as_str());
+        let voice = voice_row(provider.as_str());
         let mut provider_rows = Vec::new();
-        for key in [PROVIDER, XAI_VOICE, OPENAI_VOICE, SPEED, CALL_MODE] {
-            // Only the chosen provider's voice is offered.
-            let shown = match key {
-                XAI_VOICE => provider != "openai",
-                OPENAI_VOICE => provider == "openai",
-                _ => true,
-            };
-            if shown
-                && search.row_visible("provider", key)
-                && let Some(row) =
-                    self.select_row(p, key, matches!(key, XAI_VOICE | OPENAI_VOICE), window, cx)
+        // Only the chosen provider's voice is offered.
+        for key in [PROVIDER, voice, SPEED, CALL_MODE] {
+            if search.row_visible("provider", key)
+                && let Some(row) = self.select_row(p, key, key == voice, window, cx)
             {
                 provider_rows.push(row);
             }

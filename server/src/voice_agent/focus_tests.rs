@@ -15,6 +15,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use super::conversation::{Announcement, ClientFrame, Conversation, Input};
 use super::focus::FocusScope;
+use super::live::Live;
 use super::provider::Provider;
 use super::sessions::{SessionInfo, SessionsRead, ThreadParent, VoiceState};
 use super::tools::{self, ToolMemory, ToolOutcome};
@@ -178,11 +179,12 @@ pub(super) struct Call {
 impl Call {
     /// Starts a conversation about `focus` (or all sessions) and attaches a client.
     pub(super) async fn start(focus: Option<FocusScope>, client_remote: bool) -> Self {
-        Self::start_with(Provider::Xai, focus, client_remote).await
+        Self::start_with(Provider::Xai, None, focus, client_remote).await
     }
 
     pub(super) async fn start_with(
         provider_id: Provider,
+        live: Option<Live>,
         focus: Option<FocusScope>,
         client_remote: bool,
     ) -> Self {
@@ -232,6 +234,7 @@ impl Call {
             id.clone(),
             state.clone(),
             provider_id,
+            live,
             "eve".to_string(),
             update,
             false,
@@ -327,7 +330,7 @@ impl Call {
             .to_string()
     }
 
-    pub(super) async fn session_update(&mut self) -> Value {
+    async fn session_update(&mut self) -> Value {
         self.provider_event("a session.update", |event| {
             event["type"] == "session.update"
         })

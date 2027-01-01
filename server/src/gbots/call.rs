@@ -92,7 +92,7 @@ pub(super) fn run(
         } else {
             let choices = crate::voice_agent::gbot_voice_choices(&state.paths);
             let known = voice.chars().count() <= VOICE_MAX_CHARS
-                && ["xai", "openai"].iter().any(|provider| {
+                && ["xai", "openai", "openai-live"].iter().any(|provider| {
                     choices
                         .pointer(&format!("/voiceOptions/{provider}"))
                         .and_then(Value::as_array)

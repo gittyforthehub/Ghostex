@@ -1,0 +1,124 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta
+  http-equiv="Content-Security-Policy"
+  content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src mediastream:"
+/>
+<style>
+  html,
+  body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+  }
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+</style>
+<audio id="voice" autoplay></audio>
+<video id="view" autoplay muted playsinline></video>
+<script>
+  // A GPT-Live call's sound and shared screen, straight between this Mac and OpenAI over WebRTC.
+  // The app (live_page.rs) passes the offer and the answer on, draws the buttons and says what to
+  // do through `tell`; nothing here knows a key or opens an address.
+  "use strict";
+  const say = (message) =>
+    webkit.messageHandlers.voicePage.postMessage(JSON.stringify(message));
+  const voice = document.getElementById("voice");
+  const view = document.getElementById("view");
+  const peer = new RTCPeerConnection();
+  // Both are agreed on before the call starts, so sharing later needs no new offer.
+  const microphoneSender = peer.addTransceiver("audio").sender;
+  const screenSender = peer.addTransceiver("video", { direction: "sendonly" }).sender;
+  let microphone = null;
+  let microphoneOpen = false;
+  let screen = null;
+
+  async function openMicrophone() {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    microphone = stream.getAudioTracks()[0];
+    microphone.enabled = microphoneOpen;
+    // The device was unplugged: go on with the one the Mac uses now.
+    microphone.onended = () => openMicrophone().catch(microphoneFailed);
+    await microphoneSender.replaceTrack(microphone);
+  }
+
+  function microphoneFailed(error) {
+    say({ type: "failed", microphone: true, denied: error.name === "NotAllowedError", message: error.message });
+  }
+
+  async function start() {
+    try {
+      await openMicrophone();
+    } catch (error) {
+      return microphoneFailed(error);
+    }
+    peer.createDataChannel("oai-events");
+    await peer.setLocalDescription(await peer.createOffer());
+    await new Promise((done) => {
+      const check = () => peer.iceGatheringState === "complete" && done();
+      peer.onicegatheringstatechange = check;
+      setTimeout(done, 3000);
+      check();
+    });
+    say({ type: "offer", sdp: peer.localDescription.sdp });
+  }
+
+  async function share() {
+    let track;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      track = stream.getVideoTracks()[0];
+      track.onended = () => stopSharing(track, true);
+      await screenSender.replaceTrack(track);
+    } catch (error) {
+      track?.stop();
+      // NotAllowedError: the picker was closed without a pick.
+      const message = error.name === "NotAllowedError" ? undefined : error.message;
+      return say({ type: "share", on: false, message });
+    }
+    screen = track;
+    view.srcObject = new MediaStream([track]);
+    say({ type: "share", on: true });
+  }
+
+  function stopSharing(track, ended) {
+    if (!track || track !== screen) return;
+    screen = null;
+    track.stop();
+    view.srcObject = null;
+    screenSender.replaceTrack(null);
+    say({ type: "share", on: false, ended });
+  }
+
+  window.tell = (command) => {
+    if (command.type === "answer") {
+      peer
+        .setRemoteDescription({ type: "answer", sdp: command.sdp })
+        .catch((error) => say({ type: "failed", message: error.message }));
+    } else if (command.type === "sound") {
+      microphoneOpen = command.microphone;
+      if (microphone) microphone.enabled = microphoneOpen;
+      voice.muted = !command.voice;
+    } else if (command.type === "share") {
+      share();
+    } else if (command.type === "stopSharing") {
+      stopSharing(screen, false);
+    }
+  };
+
+  peer.ontrack = (event) => {
+    voice.srcObject = new MediaStream([event.track]);
+  };
+  peer.onconnectionstatechange = () => {
+    if (peer.connectionState === "failed") {
+      say({ type: "failed", message: "The connection to OpenAI was lost." });
+    }
+  };
+  start().catch((error) => say({ type: "failed", message: error.message }));
+</script>

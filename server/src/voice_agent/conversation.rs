@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use super::call_language::CallLanguage;
 use super::control::{self, OpenConfirm};
 use super::focus::{self, FocusScope};
+use super::live::{self, Live};
 use super::memory;
 use super::paragraphs;
 use super::prompt;
@@ -30,7 +31,6 @@ use crate::server::AppState;
 
 mod announcement;
 mod card;
-mod screen_sharing;
 mod sessions_context;
 mod turn_word;
 
@@ -107,6 +107,8 @@ pub(super) enum Input {
     TalkEnd,
     /// The user slid off the button: the hold is dropped and nothing is sent.
     TalkCancel,
+    /// The client started or stopped sharing the screen with GPT-Live (`live.rs`).
+    ScreenSharing(bool),
     /// The client's Mute; gxserver drops the microphone's audio while it is on.
     Mute(bool),
     /// `voiceAgentCallMode` was saved: `true` push-to-talk, `false` Regular (`set_call_mode`).
@@ -136,15 +138,6 @@ pub(super) enum Input {
         label: String,
         outcome: ToolOutcome,
     },
-    /// The user picked something to share (`shared_screen.rs`); `id` names this share.
-    ScreenShareStarted {
-        id: String,
-        source: super::shared_screen::Source,
-    },
-    /// The share `id` ended: the user stopped it, or the system did.
-    ScreenShareStopped(String),
-    /// What the shared screen looks like now.
-    ScreenPicture(super::shared_screen::ClientPicture),
     /// The user pressed a button on the confirm card `id`: Stop on `Some(session)`, else Cancel.
     Confirm {
         id: String,
@@ -216,6 +209,8 @@ pub(super) struct Conversation {
     state: Arc<AppState>,
     provider: Provider,
     voice: String,
+    /// GPT-Live's own protocol, when that is the provider.
+    live: Option<Live>,
     /// The `session.update` the conversation was configured with, resent with another voice.
     session_update: Value,
     voice_change: Option<VoiceChange>,
@@ -300,8 +295,6 @@ pub(super) struct Conversation {
     /// A call about all sessions says its intro once the model has the session list, or at this
     /// moment without it (`open_with_sessions`).
     intro_waits_until: Option<Instant>,
-    /// The pictures of the shared screen the provider has (`screen_sharing.rs`).
-    screen_items: screen_sharing::ScreenItems,
 }
 
 /// How long after a reply ends gxserver waits for the provider to answer a turn spoken during it
@@ -348,6 +341,7 @@ impl Conversation {
         id: String,
         state: Arc<AppState>,
         provider: Provider,
+        live: Option<Live>,
         voice: String,
         session_update: Value,
         push_to_talk: bool,
@@ -373,7 +367,9 @@ impl Conversation {
             session_update,
             voice_change: None,
             voice_changes: 0,
-            audio_sent: false,
+            // GPT-Live keeps the voice the session started with.
+            audio_sent: live.is_some(),
+            live,
             push_to_talk,
             talk: Talk::new(push_to_talk),
             playback_rate: 1.0,
@@ -422,7 +418,6 @@ impl Conversation {
             words_waiting_since: None,
             sessions_context: Default::default(),
             intro_waits_until: None,
-            screen_items: Default::default(),
             diagnostics: CallDiagnostics {
                 client: "unknown".to_string(),
                 client_remote,
@@ -467,7 +462,6 @@ impl Conversation {
 
     async fn finish(&mut self, reason: &'static str, message: &str) {
         registry::remove(&self.id);
-        self.memory.screen().stop(None);
         let details = json!({
             "provider": self.provider.id(),
             "reason": reason,
@@ -502,6 +496,10 @@ impl Conversation {
         self.to_client(json!({"type": "ended", "reason": reason, "message": message}));
         if let Some((_, out)) = &self.client {
             let _ = out.send(ClientFrame::Close);
+        }
+        if self.live.is_some() {
+            // The app's page holds the call open until the session itself is closed.
+            let _ = self.provider_send(json!({"type": "session.close"})).await;
         }
         let _ = self.sink.send(WsMessage::Close(None)).await;
         memory::call_ended(self.state.clone(), std::mem::take(&mut self.call_log));
@@ -549,6 +547,13 @@ impl Conversation {
     }
 
     async fn provider_send(&mut self, event: Value) -> Result<(), Ended> {
+        let event = match &mut self.live {
+            None => event,
+            Some(live) => match live.outgoing(event, Instant::now()) {
+                Some(event) => event,
+                None => return Ok(()),
+            },
+        };
         self.sink
             .send(WsMessage::Text(event.to_string().into()))
             .await
@@ -560,6 +565,16 @@ impl Conversation {
             })
     }
 
+    /// Agent audio for the client to play, unless its own page already does (`live.rs`).
+    fn audio_to_client(&self, audio: Vec<u8>) {
+        if self.live.as_ref().is_some_and(Live::page) {
+            return;
+        }
+        if let Some((_, out)) = &self.client {
+            let _ = out.send(ClientFrame::Audio(Bytes::from(audio)));
+        }
+    }
+
     fn playing(&self) -> bool {
         self.playback_end > Instant::now()
     }
@@ -567,6 +582,12 @@ impl Conversation {
     /// Responses already started or requested before a read-out is delivered to the model.
     fn delivery_response_seq(&self) -> u64 {
         self.response_seq + u64::from(self.responses_requested)
+    }
+
+    /// The reply whose words are heard now. GPT-Live speaks while the backend still works, so only
+    /// a finished reply of the backend can be what it reads out.
+    fn spoken_response_seq(&self) -> u64 {
+        self.response_seq - u64::from(self.live.is_some() && self.response_active)
     }
 
     /// Nothing is being said, generated or run: the moment for an announcement or a hang-up.
@@ -594,7 +615,6 @@ impl Conversation {
                         "message": "Another device took over this conversation.",
                     })));
                     let _ = previous.send(ClientFrame::Close);
-                    self.screen_share_stopped(None).await?;
                 }
                 // A call that continued the remembered conversation shows it on every attach; one
                 // that did not offers it only as `memory::offered_at_start` says.
@@ -653,8 +673,6 @@ impl Conversation {
                     if let Some(release) = self.talk.detached(Instant::now()) {
                         self.apply_talk_release(release).await?;
                     }
-                    // The device whose screen it is has gone; it says so again when it is back.
-                    self.screen_share_stopped(None).await?;
                 }
             }
             Input::Audio(bytes) => {
@@ -673,11 +691,6 @@ impl Conversation {
                 }
             }
             Input::ClipTurn(audio) => self.clip_turn(audio).await?,
-            Input::ScreenShareStarted { id, source } => {
-                self.screen_share_started(id, source).await?
-            }
-            Input::ScreenShareStopped(id) => self.screen_share_stopped(Some(&id)).await?,
-            Input::ScreenPicture(picture) => self.memory.screen().add(picture, Instant::now()),
             Input::Text(text) => {
                 let text = text.trim().to_string();
                 if !text.is_empty() {
@@ -685,7 +698,6 @@ impl Conversation {
                     self.memory.note_user_turn();
                     self.words_waiting_since = None;
                     self.typed_turns += 1;
-                    self.memory.screen().turn_started();
                     let item_id = format!("typed-{}", self.typed_turns);
                     self.to_client(json!({"type": "caption", "role": "user", "itemId": item_id, "text": text, "final": true}));
                     if self.response_active {
@@ -723,6 +735,11 @@ impl Conversation {
                     self.truncate(item_id, played_ms.min(total)).await?;
                 }
             }
+            Input::ScreenSharing(sharing) => {
+                if self.live.as_ref().is_some_and(Live::page) {
+                    self.provider_send(live::screen_note(sharing)).await?;
+                }
+            }
             Input::Voice(voice) => self.change_voice(voice).await?,
             Input::TalkStart => {
                 // A hold streams the microphone from now on, whatever came before it.
@@ -742,6 +759,8 @@ impl Conversation {
                 }
             }
             Input::CallMode(push_to_talk) => self.set_call_mode(push_to_talk).await?,
+            // GPT-Live speaks in real time: there is nothing ahead to play faster.
+            Input::PlaybackRate(_) if self.live.is_some() => {}
             Input::PlaybackRate(rate) => {
                 let rate = rate.clamp(*PLAYBACK_RATE_RANGE.start(), *PLAYBACK_RATE_RANGE.end());
                 let now = Instant::now();
@@ -997,13 +1016,17 @@ impl Conversation {
     }
 
     async fn create_response_now(&mut self) -> Result<(), Ended> {
-        self.responses_requested += 1;
         self.create_at = None;
+        if self.live.is_some() && !self.pending_calls.is_empty() {
+            // GPT-Live refuses to go on before every running tool has answered.
+            self.outputs_waiting = true;
+            return Ok(());
+        }
+        self.responses_requested += 1;
         self.turn_unanswered = false;
         self.outputs_waiting = false;
         self.announcing = false;
         self.set_state("thinking");
-        self.show_shared_screen().await?;
         self.provider_send(json!({"type": "response.create"})).await
     }
 
@@ -1011,6 +1034,18 @@ impl Conversation {
     /// the unplayed part from the conversation (now, or once the client reports where it stopped).
     async fn stop_playback(&mut self, notify: bool) -> Result<(), Ended> {
         let now = Instant::now();
+        if let Some(live) = &mut self.live {
+            if self.playback_end <= now {
+                return Ok(());
+            }
+            live.hush(now);
+            self.playback_end = now;
+            if let Some(item) = &self.item {
+                let item_id = item.item_id.clone();
+                self.to_client(json!({"type": "interrupted", "itemId": item_id}));
+            }
+            return self.provider_send(live::stop_speaking()).await;
+        }
         if self.playback_end > now {
             if let Some(item) = &self.item {
                 let unplayed = (self.playback_end.duration_since(now).as_secs_f64()
@@ -1118,6 +1153,17 @@ impl Conversation {
     async fn on_tick(&mut self) -> Result<(), Ended> {
         let now = Instant::now();
         self.watch_client_audio(now);
+        if let Some(live) = &mut self.live {
+            let missing = live.missing_sound(now);
+            for event in live.tick(now) {
+                self.on_event(event).await?;
+            }
+            if let Some(bytes) = missing {
+                let audio = base64::engine::general_purpose::STANDARD.encode(vec![0u8; bytes]);
+                self.provider_send(json!({"type": "input_audio_buffer.append", "audio": audio}))
+                    .await?;
+            }
+        }
         self.give_sessions_context().await?;
         self.open_with_sessions(now).await?;
         if self.talk.wants_silence(now) {
@@ -1152,11 +1198,16 @@ impl Conversation {
         if self.create_at.is_some_and(|at| at <= now) {
             self.create_response_now().await?;
         }
-        if self.client_state == "speaking" && !self.playing() && !self.response_active {
-            let next = if self.pending_calls.is_empty() {
-                "listening"
-            } else {
+        if self.client_state == "speaking"
+            && !self.playing()
+            && (!self.response_active || self.live.is_some())
+        {
+            let next = if !self.pending_calls.is_empty() {
                 "toolRunning"
+            } else if self.response_active {
+                "thinking"
+            } else {
+                "listening"
             };
             self.set_state(next);
         }
@@ -1195,6 +1246,16 @@ impl Conversation {
         let Ok(event) = serde_json::from_str::<Value>(text) else {
             return Ok(());
         };
+        let Some(live) = &mut self.live else {
+            return self.on_event(event).await;
+        };
+        for event in live.incoming(event, Instant::now()) {
+            self.on_event(event).await?;
+        }
+        Ok(())
+    }
+
+    async fn on_event(&mut self, event: Value) -> Result<(), Ended> {
         let kind = event
             .get("type")
             .and_then(Value::as_str)
@@ -1214,7 +1275,6 @@ impl Conversation {
                 self.user_speaking = true;
                 self.last_talk = Instant::now();
                 self.memory.note_user_turn();
-                self.memory.screen().turn_started();
                 // The user talks over a reply still being made: it stops at the provider too, so the
                 // provider can answer this turn (`turn_unanswered`).
                 if self.response_active {
@@ -1227,6 +1287,31 @@ impl Conversation {
                     self.outputs_waiting = false;
                 }
                 self.set_state("userSpeaking");
+            }
+            // GPT-Live stops talking by itself when the user does, and may not when they only say
+            // "mm-hmm", so nothing is cut here.
+            "live.user_started" => {
+                self.user_speaking = true;
+                self.last_talk = Instant::now();
+                self.memory.note_user_turn();
+                self.set_state("userSpeaking");
+            }
+            "live.user_stopped" => {
+                self.user_speaking = self.push_to_talk && self.talk.held();
+                self.last_talk = Instant::now();
+                if self.client_state == "userSpeaking" && !self.user_speaking {
+                    self.set_state(if self.response_active {
+                        "thinking"
+                    } else {
+                        "listening"
+                    });
+                }
+            }
+            "session.closed" => {
+                return Err(Ended::Reason(
+                    "providerClosed",
+                    live::closed_sentence(&event).to_string(),
+                ));
             }
             "input_audio_buffer.speech_stopped" => {
                 self.talk.speech_stopped();
@@ -1282,13 +1367,14 @@ impl Conversation {
             "input_audio_buffer.committed" => {
                 self.memory.note_user_turn();
                 self.turn_unanswered = !self.waits_for_word();
-                self.screen_turn_committed().await?;
             }
             "response.created" => {
                 if self.responses_requested > 0 {
                     self.responses_requested -= 1;
                 } else if self.waits_for_word() {
                     return self.unrequested_response(&event).await;
+                } else if self.live.is_some() {
+                    self.announcing = false;
                 }
                 self.response_seq += 1;
                 self.response_active = true;
@@ -1305,12 +1391,20 @@ impl Conversation {
                 else {
                     return Ok(());
                 };
+                if event["quiet"] == true {
+                    self.audio_to_client(audio);
+                    return Ok(());
+                }
                 let item_id = str_field("item_id");
                 let now = Instant::now();
                 let ms = (audio.len() / BYTES_PER_MS) as u64;
                 if !self.announcing {
-                    self.last_talk = now;
-                    self.memory.mark_reads_spoken(self.response_seq);
+                    // What GPT-Live says is not tied to a question, so only the user's own words
+                    // keep its call open.
+                    if self.live.is_none() {
+                        self.last_talk = now;
+                    }
+                    self.memory.mark_reads_spoken(self.spoken_response_seq());
                 }
                 if self.item.as_ref().map(|item| item.item_id.as_str()) != Some(item_id.as_str()) {
                     self.item = Some(ItemAudio {
@@ -1329,10 +1423,8 @@ impl Conversation {
                 if self.client.is_some() {
                     self.playback_end = self.playback_end.max(now)
                         + Duration::from_secs_f64(ms as f64 / 1000.0 / self.playback_rate);
-                    if let Some((_, out)) = &self.client {
-                        let _ = out.send(ClientFrame::Audio(Bytes::from(audio)));
-                    }
                 }
+                self.audio_to_client(audio);
                 self.set_state("speaking");
             }
             "response.output_audio.done" | "response.audio.done" => {
@@ -1352,7 +1444,7 @@ impl Conversation {
                     return Ok(());
                 }
                 if !self.announcing {
-                    self.memory.mark_reads_spoken(self.response_seq);
+                    self.memory.mark_reads_spoken(self.spoken_response_seq());
                 }
                 let caption = self.agent_captions.entry(item_id.clone()).or_default();
                 caption.push_str(&str_field("delta"));
@@ -1372,12 +1464,11 @@ impl Conversation {
                     return Ok(());
                 }
                 if !self.announcing && !text.trim().is_empty() {
-                    self.memory.mark_reads_spoken(self.response_seq);
+                    self.memory.mark_reads_spoken(self.spoken_response_seq());
                 }
                 self.to_client(json!({"type": "caption", "role": "agent", "itemId": item_id, "text": text.trim(), "final": true}));
             }
             "session.updated" => {
-                self.screen_items.session_updated(&event);
                 if let Some(change) = self.voice_change.take() {
                     // xAI's `session.updated` does not echo the voice; only a different one refuses.
                     match self.provider.session_voice(&event) {
@@ -1414,7 +1505,10 @@ impl Conversation {
             }
             "response.done" => {
                 self.response_active = false;
-                self.announcing = false;
+                // GPT-Live says an update only once the backend is done with it.
+                if self.live.is_none() {
+                    self.announcing = false;
+                }
                 // What the call has cost so far (xAI: seconds billed since it started).
                 if let Some(billable) = event.pointer("/usage/billable_audio_seconds") {
                     self.to_client(json!({"type": "usage", "billableAudioSeconds": billable}));
@@ -1499,9 +1593,6 @@ impl Conversation {
                         details,
                     );
                     self.voice_answer(&change.voice, "nextConversation", "refused");
-                    return Ok(());
-                }
-                if screen_sharing::is_refused_delete(event_id) {
                     return Ok(());
                 }
                 // A reply gxserver asked for (a push-to-talk turn, a typed one, a tool follow-up) was
@@ -1730,7 +1821,6 @@ impl Conversation {
         } else {
             update["event_id"] = json!(format!("ghostex-scope-{}", self.scope_changes));
         }
-        let update = self.with_shared_screen(update);
         self.provider_send(update).await?;
         self.to_client(json!({"type": "focus", "focus": view}));
         // A call widened while nothing goes on gets the list ahead of the reply to widening; one
@@ -1779,7 +1869,6 @@ impl Conversation {
         let update = self
             .provider
             .with_voice(&self.session_update, &voice, &event_id);
-        let update = self.with_shared_screen(update);
         self.provider_send(update).await?;
         self.voice_change = Some(VoiceChange {
             voice,
@@ -1826,7 +1915,7 @@ impl Conversation {
                 .provider
                 .waiting_for_turn_word(self.session_update.clone());
         }
-        let update = self.with_shared_screen(self.session_update.clone());
+        let update = self.session_update.clone();
         self.provider_send(update).await?;
         if push_to_talk || dropped {
             // What the microphone sent so far was for the other mode's turn.
@@ -1865,8 +1954,8 @@ impl Conversation {
             "callMode": if self.push_to_talk { "pushToTalk" } else { "regular" },
             // This gxserver switches a running call when the call mode is saved (`callMode` frames).
             "callModeLive": true,
-            // This gxserver takes `screenShare` and `screenFrame` frames (`shared_screen.rs`).
-            "screenShare": true,
+            // The client's own page carries the sound and can share the screen (`live.rs`).
+            "page": self.live.as_ref().is_some_and(Live::page),
             "resumed": resumed,
             "memoryContinued": !self.started_focused && self.call_log.continued(),
             "memory": memory,
@@ -1908,7 +1997,6 @@ impl Conversation {
                     .await?;
                 self.user_speaking = true;
                 self.last_talk = Instant::now();
-                self.memory.screen().turn_started();
                 self.set_state("userSpeaking");
                 Ok(())
             }
@@ -1941,6 +2029,11 @@ impl Conversation {
                 self.user_speaking = false;
                 self.last_talk = Instant::now();
                 self.memory.note_user_turn();
+                if self.live.is_some() {
+                    // GPT-Live heard it all and answers by itself.
+                    self.set_state("thinking");
+                    return Ok(());
+                }
                 self.provider_send(json!({"type": "input_audio_buffer.commit"}))
                     .await?;
                 self.create_response_now().await
@@ -1972,14 +2065,13 @@ impl Conversation {
             .await?;
         self.last_talk = Instant::now();
         self.memory.note_user_turn();
-        self.memory.screen().turn_started();
         for piece in audio.chunks(CLIP_PIECE_BYTES) {
             let audio = base64::engine::general_purpose::STANDARD.encode(piece);
             self.provider_send(json!({"type": "input_audio_buffer.append", "audio": audio}))
                 .await?;
         }
         // A recorded turn is a hold, so it ends the turn without the turn word too.
-        if self.push_to_talk || self.waits_for_word() {
+        if (self.push_to_talk || self.waits_for_word()) && self.live.is_none() {
             self.user_speaking = false;
             self.words_waiting_since = None;
             self.provider_send(json!({"type": "input_audio_buffer.commit"}))
@@ -2003,7 +2095,6 @@ impl Conversation {
 
     /// Forgets the audio of a hold that will not be answered.
     async fn drop_held_turn(&mut self) -> Result<(), Ended> {
-        self.memory.screen().turn_dropped();
         self.provider_send(json!({"type": "input_audio_buffer.clear"}))
             .await?;
         if self.push_to_talk {

@@ -32,6 +32,9 @@ mod http;
 mod inbox;
 mod interrupted;
 mod keys;
+mod live;
+#[cfg(test)]
+mod live_tests;
 mod loopback;
 mod memory;
 mod paragraphs;
@@ -47,9 +50,6 @@ mod registry;
 mod screen;
 mod sessions;
 mod settings_http;
-mod shared_screen;
-#[cfg(test)]
-mod shared_screen_tests;
 mod show;
 mod socket;
 pub(crate) mod speech;

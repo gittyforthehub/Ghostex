@@ -19,7 +19,7 @@ const CHUNK_BYTES: usize = 1_920;
 const CHUNK_MS: u64 = 40;
 
 const USAGE: &str = "Usage:
-  ghostex voice --text \"What are my agents doing?\" [--text \"…\"]… [--provider xai|openai] [--save reply.wav] [--listen <seconds>]
+  ghostex voice --text \"What are my agents doing?\" [--text \"…\"]… [--provider xai|openai|openai-live] [--save reply.wav] [--listen <seconds>]
   ghostex voice --wav question.wav [--wav next.wav]… [--save reply.wav] [--listen <seconds>]
   ghostex voice --dictate speech.wav [--language en]
   Testing extras: --barge-in talk.wav (spoken over the agent's first reply), --report-playback

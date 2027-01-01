@@ -7,7 +7,7 @@
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -56,13 +56,9 @@ enum Command {
 /// leaves a conversation reattachable for two minutes.
 pub struct VoiceSocket {
     commands: Sender<Command>,
-    latest: Latest,
     #[cfg(unix)]
     waker: Option<SocketWaker>,
 }
-
-/// The frame [`VoiceSocket::send_latest`] waits to send.
-type Latest = Arc<Mutex<Option<String>>>;
 
 impl VoiceSocket {
     /// Opens `/api/voice?<query>` on `endpoint` on a thread of its own. Everything the socket
@@ -83,17 +79,15 @@ impl VoiceSocket {
         let thread_waker = waker.clone();
         let url = voice_url(&endpoint.base_url, query);
         let endpoint = endpoint.clone();
-        let latest = Latest::default();
         let spawned = thread::Builder::new()
             .name("ghostex-voice-socket".into())
             .spawn({
                 let sink = sink.clone();
-                let latest = latest.clone();
                 move || {
                     #[cfg(unix)]
-                    run(endpoint, url, receiver, latest, thread_waker, sink);
+                    run(endpoint, url, receiver, thread_waker, sink);
                     #[cfg(not(unix))]
-                    run(endpoint, url, receiver, latest, sink);
+                    run(endpoint, url, receiver, sink);
                 }
             });
         if spawned.is_err() {
@@ -103,7 +97,6 @@ impl VoiceSocket {
         }
         Self {
             commands,
-            latest,
             #[cfg(unix)]
             waker,
         }
@@ -125,26 +118,6 @@ impl VoiceSocket {
     /// Sends one JSON control frame (`end`, `interrupt`, `playback`, `text`, `cancel`).
     pub fn send_json(&self, frame: &Value) {
         self.send_command(Command::Text(frame.to_string()));
-    }
-
-    /// Sends one JSON text frame once nothing else waits, in place of an earlier one that has not
-    /// gone out: on a slow connection the pictures of a shared screen never pile up in front of the
-    /// microphone's audio.
-    pub fn send_latest(&self, frame: String) {
-        if let Ok(mut latest) = self.latest.lock() {
-            *latest = Some(frame);
-        }
-        #[cfg(unix)]
-        if let Some(waker) = &self.waker {
-            waker.wake();
-        }
-    }
-
-    /// Takes back a [`Self::send_latest`] frame that has not gone out.
-    pub fn clear_latest(&self) {
-        if let Ok(mut latest) = self.latest.lock() {
-            *latest = None;
-        }
     }
 
     /// Closes the socket after what is already queued has been sent.
@@ -214,7 +187,6 @@ fn run(
     endpoint: Endpoint,
     url: Option<String>,
     commands: Receiver<Command>,
-    latest: Latest,
     #[cfg(unix)] waker: Option<SocketWaker>,
     sink: VoiceSink,
 ) {
@@ -233,9 +205,9 @@ fn run(
         }
     };
     #[cfg(unix)]
-    let ended = serve(&mut socket, &commands, &latest, waker.as_ref(), &sink);
+    let ended = serve(&mut socket, &commands, waker.as_ref(), &sink);
     #[cfg(not(unix))]
-    let ended = serve(&mut socket, &commands, &latest, &sink);
+    let ended = serve(&mut socket, &commands, &sink);
     let _ = socket.close(None);
     let _ = socket.flush();
     sink(VoiceInbound::Closed(ended));
@@ -245,7 +217,6 @@ fn run(
 fn serve(
     socket: &mut WebSocket<VoiceStream>,
     commands: &Receiver<Command>,
-    latest: &Latest,
     #[cfg(unix)] waker: Option<&SocketWaker>,
     sink: &VoiceSink,
 ) -> Option<String> {
@@ -260,12 +231,7 @@ fn serve(
                 Ok(Command::Audio(pcm)) => Message::Binary(pcm.into()),
                 Ok(Command::Text(text)) => Message::Text(text.into()),
                 Ok(Command::Close) | Err(TryRecvError::Disconnected) => return None,
-                Err(TryRecvError::Empty) => {
-                    match latest.lock().ok().and_then(|mut latest| latest.take()) {
-                        Some(text) => Message::Text(text.into()),
-                        None => break,
-                    }
-                }
+                Err(TryRecvError::Empty) => break,
             };
             if socket.send(message).is_err() {
                 return lost();
@@ -373,66 +339,4 @@ fn connect(
             .map_err(|_| unreachable())?;
     }
     Ok(socket)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// What a gxserver that answers the handshake only after `queue` ran reads until the close.
-    fn received(queue: impl FnOnce(&VoiceSocket)) -> Vec<Message> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let endpoint = Endpoint::new(format!("http://{address}"), "token");
-        let socket = VoiceSocket::open(&endpoint, &[], Arc::new(|_| {}));
-        let (stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        queue(&socket);
-        let mut server = tungstenite::accept(stream).unwrap();
-        let mut messages = Vec::new();
-        while messages.len() < 3 {
-            messages.push(server.read().unwrap());
-        }
-        socket.close();
-        while let Ok(message) = server.read() {
-            if message.is_close() {
-                break;
-            }
-            messages.push(message);
-        }
-        messages
-    }
-
-    #[test]
-    fn only_the_newest_picture_waits_and_never_before_the_microphone() {
-        let messages = received(|socket| {
-            socket.send_latest("first picture".to_string());
-            socket.send_audio(vec![1, 2]);
-            socket.send_latest("second picture".to_string());
-            socket.send_audio(vec![3, 4]);
-        });
-        assert_eq!(
-            messages,
-            [
-                Message::Binary(vec![1, 2].into()),
-                Message::Binary(vec![3, 4].into()),
-                Message::Text("second picture".into()),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_picture_taken_back_is_never_sent() {
-        let messages = received(|socket| {
-            socket.send_latest("picture".to_string());
-            socket.send_audio(vec![1, 2]);
-            socket.clear_latest();
-            socket.send_audio(vec![3, 4]);
-            socket.send_json(&serde_json::json!({"type": "end"}));
-        });
-        assert_eq!(messages.len(), 3);
-        assert_eq!(messages[2], Message::Text("{\"type\":\"end\"}".into()));
-    }
 }

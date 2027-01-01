@@ -19,6 +19,7 @@ use unicode_width::UnicodeWidthChar;
 
 use super::super::call_language;
 use super::super::focus::FocusScope;
+use super::super::live;
 use super::{Conversation, Ended, TURN_WORD_HOLD, UNANSWERED_TURN_GRACE};
 
 /// `transcript` without the turn word it ends with, or `None` when it ends with none of `words`.
@@ -234,9 +235,10 @@ pub(crate) fn turn_word_instructions(words: &[String]) -> String {
 }
 
 impl Conversation {
-    /// A Regular call with the setting on: spoken turns wait for the turn word.
+    /// A Regular call with the setting on: spoken turns wait for the turn word. GPT-Live hears the
+    /// word itself (`live::session` tells it to wait); gxserver cannot hold its answers back.
     pub(super) fn waits_for_word(&self) -> bool {
-        self.wait_for_reply && !self.push_to_talk
+        self.wait_for_reply && !self.push_to_talk && self.live.is_none()
     }
 
     /// The user said something without the turn word a moment ago: an announcement waits.
@@ -320,10 +322,13 @@ impl Conversation {
         let line = intro_line(
             self.focus.as_ref(),
             &self.session_update["session"]["tools"],
-            self.waits_for_word(),
+            self.wait_for_reply && !self.push_to_talk,
             &self.call_language.turn_words,
         );
         let message = intro_message(&line, self.call_language.code);
+        if self.live.is_some() {
+            return self.provider_send(live::say(&message)).await;
+        }
         self.provider_send(json!({
             "type": "conversation.item.create",
             "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": message}]},
