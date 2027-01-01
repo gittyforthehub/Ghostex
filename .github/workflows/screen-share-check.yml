@@ -28,7 +28,7 @@ jobs:
         run: rustup toolchain install --profile minimal
       - name: Voice agent tests
         working-directory: server
-        run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib voice_agent'
+        run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib -- voice_agent gbots_voice'
   mac:
     if: ${{ contains(github.event.head_commit.message, '[mac]') }}
     runs-on: macos-15

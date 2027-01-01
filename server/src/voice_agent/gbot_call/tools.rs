@@ -143,15 +143,7 @@ pub(in crate::voice_agent) async fn talk(
     } else {
         MARK
     };
-    let sent = send_prompt(
-        state,
-        memory,
-        &json!({
-            "text": format!("{mark} {message}"),
-            "seen_on_screen": arg_text(args, "seen_on_screen"),
-        }),
-    )
-    .await;
+    let sent = send_prompt(state, memory, &json!({"text": format!("{mark} {message}")})).await;
     if sent.is_err() {
         // Not sent: it does not count, and the next one still carries the first mark.
         if let Ok(mut counts) = SENT.lock() {

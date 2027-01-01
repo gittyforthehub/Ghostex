@@ -649,7 +649,6 @@ impl GhostexGpuiApp {
                 if app_modal_window_id.get() != Some(window_id) {
                     cx.defer(move |cx| {
                         let _ = app.update(cx, |this, cx| {
-                            this.voice_agent_window_closed(window_id, cx);
                             this.handle_native_app_modal_window_closed(window_id, cx);
                         });
                     });

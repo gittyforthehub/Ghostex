@@ -60,9 +60,19 @@ pub(crate) async fn handle_read_voice_agent_http(
         "voices": {
             "xai": keys::selected_voice(paths, Provider::Xai),
             "openai": keys::selected_voice(paths, Provider::OpenAi),
+            "openai-live": keys::selected_voice(paths, Provider::OpenAiLive),
         },
-        "voiceOptions": {"xai": voices(Provider::Xai), "openai": voices(Provider::OpenAi)},
-        "keys": {"xai": key_view(Provider::Xai), "openai": key_view(Provider::OpenAi)},
+        "voiceOptions": {
+            "xai": voices(Provider::Xai),
+            "openai": voices(Provider::OpenAi),
+            "openai-live": voices(Provider::OpenAiLive),
+        },
+        // GPT-Live runs on OpenAI's key; a client looks a key up by the provider it shows.
+        "keys": {
+            "xai": key_view(Provider::Xai),
+            "openai": key_view(Provider::OpenAi),
+            "openai-live": key_view(Provider::OpenAiLive),
+        },
         // Codex is signed in with ChatGPT here, so Settings can offer "Use my ChatGPT sign-in" for
         // OpenAI (`setVoiceAgentKey` with `chatgptSignIn: true`).
         "chatgptSignInAvailable": super::chatgpt_signin::available(paths),

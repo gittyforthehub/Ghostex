@@ -18,7 +18,6 @@ use super::loopback;
 use super::question_forms::{self, short};
 use super::read_out;
 use super::sessions::{self, Match, SessionInfo};
-use super::shared_screen::{self, SharedScreen};
 use super::show;
 use super::{screen, when};
 use crate::server::AppState;
@@ -313,7 +312,6 @@ pub(super) fn label(name: &str, args: &Value, focus_title: Option<&str>) -> Stri
         ("get_active_session", _) => "Checking what's on screen".to_string(),
         ("recall_last_conversation", _) => "Remembering your last conversation".to_string(),
         ("widen_call", _) => "Opening the call to all sessions".to_string(),
-        (shared_screen::LOOK_TOOL, _) => "Looking at your screen".to_string(),
         ("talk_to_bot", _) => "Passing it to the chat".to_string(),
         (name, _) => name.replace('_', " "),
     }
@@ -372,8 +370,6 @@ pub(super) struct ToolMemory {
     /// The memory each `recall_last_conversation` call's result was made from, by the call's id,
     /// until the conversation hands that call's result on (memory.rs, `recalled_still_allowed`).
     recalled: std::sync::Mutex<std::collections::HashMap<String, super::memory::Memory>>,
-    /// The screen the user shares in this call, if any (`shared_screen.rs`).
-    screen: std::sync::Mutex<SharedScreen>,
 }
 
 impl ToolMemory {
@@ -392,13 +388,6 @@ impl ToolMemory {
 
     pub(super) fn scope(&self) -> Option<FocusScope> {
         self.scope.lock().ok().and_then(|scope| scope.clone())
-    }
-
-    /// Never hold it across an `await`.
-    pub(super) fn screen(&self) -> std::sync::MutexGuard<'_, SharedScreen> {
-        self.screen
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(super) fn client_remote(&self) -> bool {
@@ -825,13 +814,6 @@ async fn run_tool(
     name: &str,
     args: &Value,
 ) -> ToolOutcome {
-    // Every kind of call has it while the user shares their screen.
-    if name == shared_screen::LOOK_TOOL {
-        return match shared_screen::look(state, memory, args).await {
-            Ok(output) => success(output),
-            Err(message) => failure(message),
-        };
-    }
     let scope = memory.scope();
     // A focused call is offered only its own tools; one the model still names is refused.
     if let Some(scope) = &scope {
@@ -864,7 +846,7 @@ async fn run_tool(
         "answer_prompt" => answer_prompt(state, memory, args).await,
         "list_projects" => list_projects(state).await,
         "list_agent_types" => list_agent_types(state).await,
-        "start_agent" => return start_agent(state, memory, args).await,
+        "start_agent" => return start_agent(state, args).await,
         "stop_session" => control::stop_session(state, memory, args).await,
         "start_coordinator" => return control::start_coordinator(state, args).await,
         "get_active_session" => screen::get_active_session(state, memory.client_remote()).await,
@@ -1211,9 +1193,6 @@ pub(super) async fn send_prompt(
         return Err("The prompt is empty.".to_string());
     }
     let session = resolve_session(state, memory, args, Purpose::Send).await?;
-    let (text, screen) =
-        shared_screen::with_seen_on_screen(state, memory, session.computer.as_ref(), text, args)
-            .await;
     computers::call(
         state,
         session.computer.as_ref(),
@@ -1227,11 +1206,7 @@ pub(super) async fn send_prompt(
         Duration::from_secs(45),
     )
     .await?;
-    let mut output = json!({"ok": true, "sent": true, "session": session.brief(), "text": text});
-    if let Some(screen) = screen {
-        output["screen"] = json!(screen);
-    }
-    Ok(output)
+    Ok(json!({"ok": true, "sent": true, "session": session.brief(), "text": text}))
 }
 
 /// The `originClientId` voice drafts are saved under. The chat core writes a draft from this
@@ -1281,9 +1256,6 @@ async fn draft_prompt(
         return Err("The draft is empty.".to_string());
     }
     let session = resolve_session(state, memory, args, Purpose::Send).await?;
-    let (text, _) =
-        shared_screen::with_seen_on_screen(state, memory, session.computer.as_ref(), text, args)
-            .await;
     if !session.has_chat {
         computers::call(
             state,
@@ -2369,7 +2341,7 @@ pub(super) async fn project_named(
 }
 
 #[crate::one_copy]
-async fn start_agent(state: &Arc<AppState>, memory: &ToolMemory, args: &Value) -> ToolOutcome {
+async fn start_agent(state: &Arc<AppState>, args: &Value) -> ToolOutcome {
     let project = match project_named(state, &arg_text(args, "project")).await {
         Ok(project) => project,
         Err(error) => return failure(error),
@@ -2442,11 +2414,7 @@ async fn start_agent(state: &Arc<AppState>, memory: &ToolMemory, args: &Value) -
     }
     let prompt = arg_text(args, "prompt");
     let mut sent = false;
-    let mut screen = None;
     if !prompt.is_empty() {
-        let (prompt, note) =
-            shared_screen::with_seen_on_screen(state, memory, computer, prompt, args).await;
-        screen = note;
         // The send path waits for the agent's input box, so a fresh agent gets the prompt once it is up.
         match computers::call(
             state,
@@ -2481,9 +2449,6 @@ async fn start_agent(state: &Arc<AppState>, memory: &ToolMemory, args: &Value) -
     });
     if let Some(computer) = computer {
         output["computer"] = json!(computer.name);
-    }
-    if let Some(screen) = screen {
-        output["screen"] = json!(screen);
     }
     ToolOutcome { output, ok: true }
 }

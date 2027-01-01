@@ -14,14 +14,11 @@
 //! as the panel's `empty_body` lays them out), `memory-long` (the same with a long summary) and
 //! `memory-small` (the same at the panel's smallest size), `voice-muted` (a Regular call with the
 //! agent's voice muted: the speaker toggle on) and `both-muted` (the microphone and the voice
-//! muted), `share` (a Regular call that can share the screen: the share button), `sharing` (a made-up
-//! page is shared: the strip, the lit button, and the turn that hands the request over) and
-//! `share-denied` (macOS refused the screen: the notice). Pressing the hold button holds it; clicking a mute toggle flips it.
+//! muted). Pressing the hold button holds it; clicking a mute toggle flips it.
 use super::rows;
 use super::voice_confirm_card as confirm_card;
 use super::voice_panel_controls::{self as controls, ControlColors, HoldLook, StripContent};
 use super::voice_panel_layout as layout;
-use super::voice_panel_share as share;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, AppContext as _, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -63,37 +60,6 @@ struct VoicePanelDemo {
     /// The mute toggles were clicked an odd number of times: the state's mute is flipped.
     mic_flipped: bool,
     voice_flipped: bool,
-    /// The share button and strip, in the share states.
-    share: share::ShareLook,
-}
-
-/// What the share states show: `sharing` a picture drawn here, never a real screen.
-fn demo_share(state: &str) -> share::ShareLook {
-    match state {
-        "share" | "share-denied" => share::ShareLook::Off,
-        "sharing" => share::ShareLook::Sharing {
-            title: "Safari".into(),
-            thumbnail: Some(demo_page()),
-        },
-        _ => share::ShareLook::Hidden,
-    }
-}
-
-/// A made-up web page with a left-hand sidebar, the pointer on it, as BGRA pixels.
-fn demo_page() -> std::sync::Arc<gpui::RenderImage> {
-    let page = image::RgbaImage::from_fn(192, 120, |x, y| {
-        let (red, green, blue): (u8, u8, u8) = match (x, y) {
-            (30..=36, 50..=62) if x - 30 <= y - 50 => (20, 20, 20),
-            (_, 0..=11) => (225, 228, 233),
-            (0..=47, _) if y % 16 < 6 && x > 6 && x < 40 => (120, 144, 190),
-            (0..=47, _) => (44, 62, 98),
-            (60..=150, 24..=32) => (52, 58, 70),
-            (60..=178, _) if y > 40 && y % 12 < 4 => (196, 202, 212),
-            _ => (255, 255, 255),
-        };
-        image::Rgba([blue, green, red, 255])
-    });
-    std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(page)]))
 }
 
 impl VoicePanelDemo {
@@ -150,17 +116,16 @@ impl Render for VoicePanelDemo {
             || state.starts_with("memory"))
             != self.mic_flipped;
         let voice_muted = matches!(state, "voice-muted" | "both-muted") != self.voice_flipped;
-        let regular = matches!(
-            state,
-            "regular" | "mode-switched" | "voice-muted" | "share" | "sharing" | "share-denied"
-        );
+        let regular = matches!(state, "regular" | "mode-switched" | "voice-muted");
         let (dot, label): (Hsla, &str) = if held {
             (rgba(0x38bdf8ff).into(), "Hearing you")
         } else {
             match state {
                 "speaking" => (rgba(0xa78bfaff).into(), "Speaking"),
                 _ if muted => (colors.muted, "Muted"),
-                _ if regular => (rgba(0x4ade80ff).into(), "Listening"),
+                "regular" | "mode-switched" | "voice-muted" => {
+                    (rgba(0x4ade80ff).into(), "Listening")
+                }
                 _ => (rgba(0x4ade80ff).into(), "Hold to talk"),
             }
         };
@@ -238,31 +203,6 @@ impl Render for VoicePanelDemo {
                     .child(caption("agent-2", "Done. I asked it to build the phone screens on the same matcher, and it is starting with the list view now."))
                     .into_any_element(),
             );
-        }
-        if state == "sharing" {
-            lines = vec![
-                div()
-                    .text_color(colors.muted)
-                    .child(caption(
-                        "you-share",
-                        "You: Hey, make this left-hand sidebar a bit narrower.",
-                    ))
-                    .into_any_element(),
-                h_flex()
-                    .gap(px(6.0))
-                    .text_size(px(12.0))
-                    .text_color(colors.muted)
-                    .child(icon(ICON_TOOL, 12.0, colors.muted))
-                    .child("Sending to Docs site")
-                    .into_any_element(),
-                div()
-                    .text_color(colors.text)
-                    .child(caption(
-                        "agent-share",
-                        "On it. I asked Docs site to make the blue menu on the left narrower.",
-                    ))
-                    .into_any_element(),
-            ];
         }
         if state == "typed" {
             lines.push(
@@ -368,18 +308,6 @@ impl Render for VoicePanelDemo {
                     }))
                     .child(div().text_color(colors.muted).child("1×")),
             )
-            .children(share::share_strip(&self.share, colors))
-            .children((state == "share-denied").then(|| {
-                share::share_notice(
-                    &share::ShareNotice {
-                        message: "macOS didn't let Ghostex see the screen. Allow Ghostex under Screen & System Audio Recording, then share again.".into(),
-                        settings: true,
-                    },
-                    colors,
-                    |_, _| eprintln!("open System Settings"),
-                    |_, _| eprintln!("dismiss"),
-                )
-            }))
             .child(match state {
                 "voices" => self.voice_list(colors),
                 "memory" | "memory-long" | "memory-small" => memory_empty_body(state, colors),
@@ -473,9 +401,6 @@ impl Render for VoicePanelDemo {
                         )
                     })
                     .child(hold)
-                    .children(share::share_button(&self.share, colors, |_, _| {
-                        eprintln!("share the screen")
-                    }))
                     .child(div().flex_1())
                     .child(button(
                         ICON_HANG_UP,
@@ -566,7 +491,6 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 })
             });
             cx.new(|_| VoicePanelDemo {
-                share: demo_share(&state),
                 state,
                 held: false,
                 light,

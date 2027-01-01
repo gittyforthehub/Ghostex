@@ -18,6 +18,7 @@ use crate::vault::{self, UnsealError};
 pub(super) const PROVIDER_SETTING: &str = "voiceAgentProvider";
 const XAI_VOICE_SETTING: &str = "voiceAgentXaiVoice";
 const OPENAI_VOICE_SETTING: &str = "voiceAgentOpenaiVoice";
+const OPENAI_LIVE_VOICE_SETTING: &str = "voiceAgentOpenaiLiveVoice";
 pub(super) const SPEED_SETTING: &str = "voiceAgentSpeed";
 /// The speaking speeds clients offer (`voiceAgentSpeed`); clients play the audio this much faster.
 pub(super) const SPEEDS: [f64; 6] = [1.0, 1.2, 1.4, 1.6, 1.8, 2.0];
@@ -36,12 +37,8 @@ pub(super) fn selected_provider(paths: &GxserverPaths) -> Provider {
 }
 
 pub(super) fn selected_voice(paths: &GxserverPaths, provider: Provider) -> String {
-    let key = match provider {
-        Provider::Xai => XAI_VOICE_SETTING,
-        Provider::OpenAi => OPENAI_VOICE_SETTING,
-    };
     read_settings(paths)
-        .get(key)
+        .get(voice_setting(provider))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|voice| {
@@ -103,6 +100,7 @@ pub(super) fn voice_setting(provider: Provider) -> &'static str {
     match provider {
         Provider::Xai => XAI_VOICE_SETTING,
         Provider::OpenAi => OPENAI_VOICE_SETTING,
+        Provider::OpenAiLive => OPENAI_LIVE_VOICE_SETTING,
     }
 }
 
@@ -110,7 +108,7 @@ fn sealed_path(paths: &GxserverPaths, provider: Provider) -> PathBuf {
     paths
         .auth_dir
         .join("voice-agent")
-        .join(format!("{}.sealed", provider.id()))
+        .join(format!("{}.sealed", provider.account().id()))
 }
 
 /// Where a key that lives in a secret provider is pointed at (`<provider>.ref.json`): the
@@ -122,7 +120,7 @@ fn reference_path(paths: &GxserverPaths, provider: Provider) -> PathBuf {
     paths
         .auth_dir
         .join("voice-agent")
-        .join(format!("{}.ref.json", provider.id()))
+        .join(format!("{}.ref.json", provider.account().id()))
 }
 
 /// Marks that OpenAI's key is the ChatGPT sign-in Codex keeps (`chatgpt_signin.rs`) rather than a
@@ -136,7 +134,7 @@ fn signin_path(paths: &GxserverPaths) -> PathBuf {
 
 /// Whether the provider's key is the ChatGPT sign-in (only OpenAI has one).
 pub(super) fn uses_chatgpt_signin(paths: &GxserverPaths, provider: Provider) -> bool {
-    provider == Provider::OpenAi && signin_path(paths).is_file()
+    provider.account() == Provider::OpenAi && signin_path(paths).is_file()
 }
 
 fn remove_if_present(path: &std::path::Path, what: &str) -> Result<(), String> {
@@ -205,7 +203,7 @@ pub(super) fn write_key_reference(
         fs::rename(&temp, &path)
     };
     write().map_err(|error| format!("Couldn't save the 1Password reference: {error}"))?;
-    if provider == Provider::OpenAi {
+    if provider.account() == Provider::OpenAi {
         remove_if_present(&signin_path(paths), "the ChatGPT sign-in choice")?;
     }
     remove_if_present(&sealed_path(paths, provider), "the old API key")
@@ -310,7 +308,7 @@ pub(super) fn write_key(
 ) -> Result<(), String> {
     let path = sealed_path(paths, provider);
     remove_if_present(&reference_path(paths, provider), "the 1Password reference")?;
-    if provider == Provider::OpenAi {
+    if provider.account() == Provider::OpenAi {
         remove_if_present(&signin_path(paths), "the ChatGPT sign-in choice")?;
     }
     let Some(key) = key else {

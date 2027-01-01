@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- **Share your screen in a voice call (Mac).** Press the screen button in the call, pick a window, an app or a display, then point and talk: "make this sidebar narrower". The voice agent sees what you point at and passes it to your agent with a picture. The call shows what you share the whole time. Stop sharing with the same button; hanging up stops it too. No sound is shared and no video is kept.
 - **What's New opens by itself after an update.** It shows pictures and a short summary, with the full changelog one click away, and **Dismiss** closes it. The arrows at the top right go through all versions. Open it again from the sidebar's menu > **Updates**, a new menu that also has **Check for Updates** and **Update Settings**. Classic and Bots mode show a blue button in the top bar instead.
 - **See what's new before you update.** The Update button now shows the same pictures and summary of the coming version, starting with the next update.
 - **Downgrade when an update doesn't work for you.** Click **Downgrade…** in What's New or in Settings > Updates, say what is broken, and pick one of the five versions before. Your data is copied first, and your chats and projects stay.

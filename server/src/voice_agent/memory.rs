@@ -34,7 +34,7 @@ const MEMORY_PREFIX: &str = "[Ghostex memory]";
 const MAX_LOG_CHARS: usize = 40_000;
 const MAX_SUMMARY_CHARS: usize = 1_200;
 const MAX_GIST_CHARS: usize = 140;
-pub(super) const XAI_CHAT_URL: &str = "https://api.x.ai/v1/chat/completions";
+const XAI_CHAT_URL: &str = "https://api.x.ai/v1/chat/completions";
 const OPENAI_CHAT_URL: &str = "https://api.openai.com/v1/chat/completions";
 /// Small, fast text models on each provider (2026-10-20 price lists: xAI $1.25 / $2.50, OpenAI
 /// $0.20 / $1.25 per million tokens); a summary reads about 2,000 tokens and writes about 200.
@@ -631,7 +631,7 @@ fn request_summary(
                 "response_format": {"type": "json_object"},
             }),
         ),
-        Provider::OpenAi => (
+        Provider::OpenAi | Provider::OpenAiLive => (
             OPENAI_CHAT_URL,
             json!({
                 "model": OPENAI_SUMMARY_MODEL,

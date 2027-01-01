@@ -94,6 +94,7 @@ pub(crate) fn voice_choices(paths: &GxserverPaths) -> Value {
         "voiceOptions": {
             "xai": Provider::Xai.voices(),
             "openai": Provider::OpenAi.voices(),
+            "openai-live": Provider::OpenAiLive.voices(),
         },
     })
 }

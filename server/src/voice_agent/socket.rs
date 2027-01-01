@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::ws::{
@@ -18,6 +19,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use super::conversation::FOCUS_NOT_FOUND;
 use super::conversation::{ClientFrame, Conversation, Input};
 use super::focus::FocusScope;
+use super::live::{self, Live};
 use super::provider::{self, ConnectError, Provider};
 use super::{announcements, call_language, dictation, keys, prompt, registry, tools};
 use crate::auth::{is_authorized_session_client_headers, is_authorized_session_client_token};
@@ -26,6 +28,9 @@ use crate::server::{
     is_expected_protocol_version, json_response, query_value, read_protocol_version, request_id,
     AppState,
 };
+
+/// The user may still have to allow the microphone.
+const PAGE_OFFER_WAIT: Duration = Duration::from_secs(90);
 
 static NEXT_ATTACH: AtomicU64 = AtomicU64::new(1);
 
@@ -109,6 +114,8 @@ pub(crate) async fn handle_voice(
         focus = chat;
     }
     let client_remote = query_value(&uri, "clientRemote").as_deref() == Some("1");
+    // `livePage=1`: the client has a page that can talk to GPT-Live itself (`live.rs`).
+    let live_page = query_value(&uri, "livePage").as_deref() == Some("1");
     // `client=phone` (the phone's native voice module), for the log; anything else is the desktop or the CLI.
     let client = query_value(&uri, "client")
         .filter(|client| {
@@ -146,6 +153,7 @@ pub(crate) async fn handle_voice(
                     focus,
                     gbot,
                     client_remote,
+                    live_page,
                     language,
                 };
                 run_conversation_socket(state, socket, conversation_id, start, caller_token, client)
@@ -195,6 +203,8 @@ struct Start {
     gbot: Option<String>,
     /// `clientRemote=1`: the client is not on this computer.
     client_remote: bool,
+    /// `livePage=1`: the client can carry GPT-Live's sound and the shared screen itself.
+    live_page: bool,
     /// `language=<code>`: the language of the device placing the call, which the call speaks while
     /// `voiceAgentLanguage` is `device` (`call_language.rs`).
     language: Option<String>,
@@ -221,6 +231,7 @@ async fn run_conversation_socket(
                         focus: call.focus,
                         gbot: None,
                         client_remote: call.client_remote,
+                        live_page: start.live_page,
                         // The device that came back says its language again.
                         language: start_language.clone(),
                     };
@@ -328,6 +339,12 @@ async fn run_conversation_socket(
                         continue;
                     }
                     "voice" => Input::Voice(field("voice")),
+                    "screenSharing" => match value.get("sharing").and_then(Value::as_bool) {
+                        Some(sharing) => Input::ScreenSharing(sharing),
+                        None => Input::BadRequest(
+                            "screenSharing needs sharing: true or false.".to_string(),
+                        ),
+                    },
                     "talkStart" => Input::TalkStart,
                     "talkEnd" => Input::TalkEnd,
                     "talkCancel" => Input::TalkCancel,
@@ -346,32 +363,6 @@ async fn run_conversation_socket(
                         }
                         _ => Input::BadRequest(
                             "focus needs session: \"<projectId>:<sessionId>\" or null.".to_string(),
-                        ),
-                    },
-                    "screenShare" => match (
-                        value.get("state").and_then(Value::as_str),
-                        value.get("id").and_then(Value::as_str),
-                    ) {
-                        (Some("started"), Some(id)) if !id.is_empty() => {
-                            match super::shared_screen::Source::from_value(&value["source"]) {
-                                Some(source) => Input::ScreenShareStarted {
-                                    id: id.to_string(),
-                                    source,
-                                },
-                                None => Input::BadRequest(
-                                    "screenShare needs source.kind: window, app or display.".to_string(),
-                                ),
-                            }
-                        }
-                        (Some("stopped"), Some(id)) => Input::ScreenShareStopped(id.to_string()),
-                        _ => Input::BadRequest(
-                            "screenShare needs id, and state: started or stopped.".to_string(),
-                        ),
-                    },
-                    "screenFrame" => match super::shared_screen::ClientPicture::from_value(&value) {
-                        Some(picture) => Input::ScreenPicture(picture),
-                        None => Input::BadRequest(
-                            "screenFrame needs id and jpeg: a base64 JPEG of at most 2 MB.".to_string(),
                         ),
                     },
                     "confirm" => match (value.get("id").and_then(Value::as_str), value.get("session")) {
@@ -419,6 +410,7 @@ async fn start_conversation(
         focus,
         gbot,
         client_remote,
+        live_page,
         language,
     } = start;
     let start_focus = focus.clone().filter(|_| gbot.is_some());
@@ -496,14 +488,81 @@ async fn start_conversation(
         scope.gbot = Some(bot);
         focus = Some(scope);
     }
+    let live_page = live_page && provider == Provider::OpenAiLive;
+    // With `page` the client opens its page and sends `offer`; else it opens the microphone.
     let _ = socket
         .send(Message::Text(
-            json!({"type": "state", "state": "connecting"})
+            json!({"type": "state", "state": "connecting", "page": live_page})
                 .to_string()
                 .into(),
         ))
         .await;
-    let mut upstream = match provider::connect_realtime(provider, &key).await {
+    // A GBot answers in its own voice when the provider has it (`gbot_call/`).
+    let voice = focus
+        .as_ref()
+        .and_then(|scope| scope.gbot.as_ref())
+        .and_then(|bot| super::gbot_call::voice_for(bot, provider))
+        .unwrap_or_else(|| keys::selected_voice(&state.paths, provider));
+    let keyterms = keyterms(state).await;
+    // The call's language and turn words (`call_language.rs`): the model speaks it, the provider's
+    // recognizer is told it, and a turn ends on its words.
+    let call_language =
+        call_language::for_call(&keys::read_settings(&state.paths), language.as_deref());
+    // "Answer when I say "reply"" (keys.rs): the model is told about the turn words, and a Regular
+    // call's turn detection stops answering by itself (`Provider::waiting_for_turn_word`).
+    let wait_for_reply = keys::wait_for_reply(&state.paths);
+    let mut instructions = prompt::instructions(focus.as_ref(), call_language.code);
+    if wait_for_reply {
+        instructions.push_str(&super::conversation::turn_word_instructions(
+            &call_language.turn_words,
+        ));
+    }
+    // What the user chose to hear read out (`read_out.rs`); nothing while every setting is default.
+    instructions.push_str(&super::read_out::ReadOut::read(&state.paths).instructions());
+    let mut update = provider.session_update(
+        &voice,
+        &instructions,
+        &tools::definitions(focus.as_ref()),
+        &keyterms,
+        push_to_talk,
+        call_language.code,
+    );
+    if wait_for_reply {
+        update = provider.waiting_for_turn_word(update);
+    }
+    // What the session is opened with: the call's `session.update`, or for GPT-Live the session itself.
+    let mut first = Some(update.clone());
+    let connected = if provider == Provider::OpenAiLive {
+        let turn_words: &[String] = if wait_for_reply && !push_to_talk {
+            &call_language.turn_words
+        } else {
+            &[]
+        };
+        let session = live::session(
+            &update,
+            focus.as_ref(),
+            call_language::label(call_language.code),
+            turn_words,
+        );
+        if live_page {
+            first = None;
+            let offer = page_offer(socket).await?;
+            match live::create_for_page(&key, session, offer).await {
+                Ok((upstream, answer)) => {
+                    let answer = json!({"type": "answer", "sdp": answer}).to_string();
+                    let _ = socket.send(Message::Text(answer.into())).await;
+                    Ok(upstream)
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            first = Some(live::start_message(session));
+            provider::connect_realtime(provider, &key).await
+        }
+    } else {
+        provider::connect_realtime(provider, &key).await
+    };
+    let mut upstream = match connected {
         Ok(upstream) => upstream,
         Err(ConnectError::BadKey) => {
             super::warn(
@@ -549,44 +608,15 @@ async fn start_conversation(
             return None;
         }
     };
-    // A GBot answers in its own voice when the provider has it (`gbot_call/`).
-    let voice = focus
-        .as_ref()
-        .and_then(|scope| scope.gbot.as_ref())
-        .and_then(|bot| super::gbot_call::voice_for(bot, provider))
-        .unwrap_or_else(|| keys::selected_voice(&state.paths, provider));
-    let keyterms = keyterms(state).await;
-    // The call's language and turn words (`call_language.rs`): the model speaks it, the provider's
-    // recognizer is told it, and a turn ends on its words.
-    let call_language =
-        call_language::for_call(&keys::read_settings(&state.paths), language.as_deref());
-    // "Answer when I say "reply"" (keys.rs): the model is told about the turn words, and a Regular
-    // call's turn detection stops answering by itself (`Provider::waiting_for_turn_word`).
-    let wait_for_reply = keys::wait_for_reply(&state.paths);
-    let mut instructions = prompt::instructions(focus.as_ref(), call_language.code);
-    if wait_for_reply {
-        instructions.push_str(&super::conversation::turn_word_instructions(
-            &call_language.turn_words,
-        ));
-    }
-    // What the user chose to hear read out (`read_out.rs`); nothing while every setting is default.
-    instructions.push_str(&super::read_out::ReadOut::read(&state.paths).instructions());
-    let mut update = provider.session_update(
-        &voice,
-        &instructions,
-        &tools::definitions(focus.as_ref()),
-        &keyterms,
-        push_to_talk,
-        call_language.code,
-    );
-    if wait_for_reply {
-        update = provider.waiting_for_turn_word(update);
-    }
-    if upstream
-        .send(WsMessage::Text(update.to_string().into()))
-        .await
-        .is_err()
-    {
+    let sent = match first {
+        Some(first) => {
+            upstream
+                .send(WsMessage::Text(first.to_string().into()))
+                .await
+        }
+        None => Ok(()),
+    };
+    if sent.is_err() {
         fail(
             socket,
             "providerUnavailable",
@@ -606,7 +636,8 @@ async fn start_conversation(
             };
             let event: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
             match event.get("type").and_then(Value::as_str) {
-                Some("session.updated") => return Ok(()),
+                // GPT-Live says `started`, for a page only once it is connected.
+                Some("session.updated" | "session.started") => return Ok(()),
                 Some("error") => return Err(Some(event)),
                 _ => {}
             }
@@ -662,6 +693,7 @@ async fn start_conversation(
         id,
         state.clone(),
         provider,
+        (provider == Provider::OpenAiLive).then(|| Live::new(live_page, Instant::now())),
         voice,
         update,
         push_to_talk,
@@ -675,6 +707,35 @@ async fn start_conversation(
     );
     tokio::spawn(conversation.run());
     Some(tx)
+}
+
+/// The WebRTC offer of the client's page, which it can make once the user allowed the microphone.
+/// `None` when the client left, or gave up (it says why itself).
+async fn page_offer(socket: &mut WebSocket) -> Option<String> {
+    let offer = tokio::time::timeout(PAGE_OFFER_WAIT, async {
+        while let Some(Ok(message)) = socket.next().await {
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let frame: Value = serde_json::from_str(text.as_str()).unwrap_or(Value::Null);
+            match frame["type"].as_str() {
+                Some("offer") => return frame["sdp"].as_str().map(str::to_string),
+                Some("end") => return None,
+                _ => {}
+            }
+        }
+        None
+    })
+    .await;
+    if offer.is_err() {
+        fail(
+            socket,
+            "microphone",
+            "The microphone did not open in time. Start the call again.",
+        )
+        .await;
+    }
+    offer.ok().flatten()
 }
 
 /// CDXC:VoiceMode 2026-10-23 DECISION: User, asked "On the computer, what about sessions running on another computer you are connected to?", picked "Build it now: the call runs on that other computer instead (that computer needs its own voice key)". The desktop opens the call on that computer's gxserver with `clientRemote=1`, so a missing or refused key is that computer's, said in general words, and sessions are shown in the client's app, not on that computer's screen (the tool frame's `show`).

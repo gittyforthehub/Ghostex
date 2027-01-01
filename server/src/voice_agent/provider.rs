@@ -47,6 +47,8 @@ pub(super) enum KeyCheckRequest {
 pub(super) enum Provider {
     Xai,
     OpenAi,
+    /// GPT-Live, on OpenAI's key (`live.rs`).
+    OpenAiLive,
 }
 
 /// Grok voices (`GET /v1/tts/voices`, 2026-10-20). The catalog row lists the same ids.
@@ -59,12 +61,55 @@ pub(super) const XAI_VOICES: &[&str] = &[
 pub(super) const OPENAI_VOICES: &[&str] = &[
     "marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse",
 ];
+/// GPT-Live's voices, which are its own but for `marin` (OpenAI's voice list, 2027-01-01).
+pub(super) const OPENAI_LIVE_VOICES: &[&str] = &[
+    "marin",
+    "yomna",
+    "nader",
+    "pearl",
+    "quartz",
+    "ripple",
+    "halo",
+    "vesper",
+    "aabha",
+    "willow",
+    "stone",
+    "gleam",
+    "meridian",
+    "bossa",
+    "tempo",
+    "beacon",
+    "delta",
+    "cinder",
+    "calandria",
+    "compas",
+    "hornero",
+    "luciernaga",
+    "destello",
+    "senda",
+    "lino",
+    "nuri",
+    "juni",
+    "flitz",
+    "brise",
+    "sillage",
+    "nira",
+    "harema",
+    "shida",
+    "noeul",
+    "sandeul",
+    "bailin",
+    "tanyang",
+    "yaz",
+    "orkun",
+];
 
 impl Provider {
     pub(super) fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "xai" | "grok" => Some(Self::Xai),
             "openai" | "gpt" => Some(Self::OpenAi),
+            "openai-live" | "gpt-live" => Some(Self::OpenAiLive),
             _ => None,
         }
     }
@@ -73,20 +118,29 @@ impl Provider {
         match self {
             Self::Xai => "xai",
             Self::OpenAi => "openai",
+            Self::OpenAiLive => "openai-live",
+        }
+    }
+
+    /// The provider whose saved key this one uses.
+    pub(super) fn account(self) -> Self {
+        match self {
+            Self::OpenAiLive => Self::OpenAi,
+            other => other,
         }
     }
 
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Xai => "xAI",
-            Self::OpenAi => "OpenAI",
+            Self::OpenAi | Self::OpenAiLive => "OpenAI",
         }
     }
 
     pub(super) fn default_voice(self) -> &'static str {
         match self {
             Self::Xai => "lux",
-            Self::OpenAi => "marin",
+            Self::OpenAi | Self::OpenAiLive => "marin",
         }
     }
 
@@ -94,6 +148,7 @@ impl Provider {
         match self {
             Self::Xai => XAI_VOICES,
             Self::OpenAi => OPENAI_VOICES,
+            Self::OpenAiLive => OPENAI_LIVE_VOICES,
         }
     }
 
@@ -105,7 +160,7 @@ impl Provider {
     pub(super) fn key_check(self) -> KeyCheckRequest {
         match self {
             Self::Xai => KeyCheckRequest::Get("https://api.x.ai/v1/api-key"),
-            Self::OpenAi => KeyCheckRequest::PostJson(
+            Self::OpenAi | Self::OpenAiLive => KeyCheckRequest::PostJson(
                 OPENAI_CLIENT_SECRETS_URL,
                 json!({
                     "expires_after": {"anchor": "created_at", "seconds": 10},
@@ -119,6 +174,7 @@ impl Provider {
         match self {
             Self::Xai => XAI_REALTIME_URL.to_string(),
             Self::OpenAi => format!("{OPENAI_REALTIME_URL}?model={OPENAI_REALTIME_MODEL}"),
+            Self::OpenAiLive => super::live::socket_url(),
         }
     }
 
@@ -199,6 +255,11 @@ impl Provider {
                     },
                 })
             }
+            // GPT-Live has no turn detection or transcription to set (`live::session`).
+            Self::OpenAiLive => json!({
+                "type": "session.update",
+                "session": {"instructions": instructions, "voice": voice, "tools": tools},
+            }),
         }
     }
 }
@@ -211,7 +272,7 @@ impl Provider {
         let mut update = session_update.clone();
         update["event_id"] = json!(event_id);
         match self {
-            Self::Xai => update["session"]["voice"] = json!(voice),
+            Self::Xai | Self::OpenAiLive => update["session"]["voice"] = json!(voice),
             Self::OpenAi => update["session"]["audio"]["output"]["voice"] = json!(voice),
         }
         update
@@ -236,6 +297,7 @@ impl Provider {
                     json!({"type": "semantic_vad", "create_response": true, "interrupt_response": true})
                 }
             }
+            Self::OpenAiLive => {}
         }
         update
     }
@@ -254,6 +316,7 @@ impl Provider {
         let detection = match self {
             Self::Xai => update.pointer_mut("/session/turn_detection"),
             Self::OpenAi => update.pointer_mut("/session/audio/input/turn_detection"),
+            Self::OpenAiLive => None,
         };
         if let Some(detection) = detection.filter(|detection| {
             detection.is_object() && detection.get("type").is_some_and(|kind| !kind.is_null())
@@ -263,17 +326,10 @@ impl Provider {
         update
     }
 
-    /// Whether the voice model itself takes pictures (`input_image` items). OpenAI's Realtime
-    /// reference documents them (PNG and JPEG data URIs); Grok Voice ignores them
-    /// (`shared_screen::look_request`).
-    pub(super) fn sees_pictures(self) -> bool {
-        matches!(self, Self::OpenAi)
-    }
-
     /// The voice a `session.updated` event says the session now speaks with.
     pub(super) fn session_voice(self, event: &Value) -> Option<String> {
         let pointer = match self {
-            Self::Xai => "/session/voice",
+            Self::Xai | Self::OpenAiLive => "/session/voice",
             Self::OpenAi => "/session/audio/output/voice",
         };
         event
@@ -283,9 +339,9 @@ impl Provider {
     }
 
     /// CDXC:VoiceMode 2026-10-20 WHY:
-    /// OpenAI documents that the voice "cannot be changed during the session once the model has responded with audio at least once" (`session.audio.output.voice`), so a voice picked after the first reply is kept for the next conversation instead of being sent and refused. xAI documents no such limit, so gxserver asks Grok and reports what it answered.
+    /// OpenAI documents that the voice "cannot be changed during the session once the model has responded with audio at least once" (`session.audio.output.voice`), so a voice picked after the first reply is kept for the next conversation instead of being sent and refused. xAI documents no such limit, so gxserver asks Grok and reports what it answered. GPT-Live's voice is fixed from the start of the call (`Conversation::new`).
     pub(super) fn voice_locked_after_audio(self) -> bool {
-        matches!(self, Self::OpenAi)
+        matches!(self, Self::OpenAi | Self::OpenAiLive)
     }
 }
 
@@ -429,7 +485,11 @@ pub(super) fn refused_sentence(label: &str, status: u16, body: Option<&[u8]>) ->
 }
 
 #[crate::one_copy]
-async fn open(url: &str, key: &str, label: &str) -> Result<ProviderSocket, ConnectError> {
+pub(super) async fn open(
+    url: &str,
+    key: &str,
+    label: &str,
+) -> Result<ProviderSocket, ConnectError> {
     let mut request = url
         .into_client_request()
         .map_err(|error| ConnectError::Unavailable(error.to_string()))?;

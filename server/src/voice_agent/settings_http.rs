@@ -54,7 +54,7 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
                 return bad_request(
                     endpoint_path,
                     request_id,
-                    "provider must be xai or openai.".to_string(),
+                    "provider must be xai, openai or openai-live.".to_string(),
                 )
             }
         },
@@ -68,7 +68,7 @@ pub(crate) async fn handle_set_voice_agent_settings_http(
             return bad_request(
                 endpoint_path,
                 request_id,
-                "selectedProvider must be xai or openai.".to_string(),
+                "selectedProvider must be xai, openai or openai-live.".to_string(),
             );
         };
         patch.insert(keys::PROVIDER_SETTING.to_string(), json!(selected.id()));

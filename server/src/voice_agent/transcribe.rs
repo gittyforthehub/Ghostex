@@ -454,7 +454,7 @@ pub(super) fn request_fields(
             }
             (XAI_BATCH_STT_URL, fields)
         }
-        Provider::OpenAi => {
+        Provider::OpenAi | Provider::OpenAiLive => {
             fields.push(("model", OPENAI_TRANSCRIPTION_MODEL.to_string()));
             fields.push(("response_format", "json".to_string()));
             if let Some(language) = language {

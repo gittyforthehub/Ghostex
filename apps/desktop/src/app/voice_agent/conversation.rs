@@ -247,10 +247,6 @@ pub(crate) struct VoiceAgent {
     pub(crate) gbot_after_hang_up: Option<super::gbot_call::GbotCallRequest>,
     /// Where the header's Voice button last painted, for its arrow's menu.
     pub(crate) menu_anchor: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// The call's gxserver takes a shared screen (`ready.screenShare`) and this computer can share
-    /// one.
-    pub(super) takes_screen: bool,
-    pub(super) screen: super::screen_share::ScreenShare,
     link: Option<VoiceLink>,
     /// Bumped per conversation, so a late message of an earlier one is ignored.
     generation: u64,
@@ -268,13 +264,6 @@ impl VoiceAgent {
             self.phase,
             VoicePhase::Starting | VoicePhase::Live | VoicePhase::Ending
         )
-    }
-
-    /// Where another thread's news about the open call goes.
-    pub(super) fn link_sender(
-        &self,
-    ) -> Option<futures::channel::mpsc::UnboundedSender<VoiceMessage>> {
-        self.link.as_ref().map(|link| link.shared.sender.clone())
     }
 }
 
@@ -318,17 +307,12 @@ struct Playback {
     unheard: bool,
 }
 
-pub(super) enum VoiceMessage {
+enum VoiceMessage {
     Socket(VoiceInbound),
     AudioStarted,
     AudioFailed(AudioStartError),
     AudioDeviceChanged,
     MicrophoneSilent,
-    /// The screen capture numbered `asked` (`screen_share.rs`).
-    Screen {
-        asked: u64,
-        event: super::screen_share::ShareEvent,
-    },
 }
 
 impl GhostexGpuiApp {
@@ -410,8 +394,6 @@ impl GhostexGpuiApp {
         agent.hint_timer = None;
         agent.muted = false;
         agent.voice_muted = false;
-        agent.takes_screen = false;
-        agent.screen = Default::default();
         agent.state = "connecting".to_string();
         agent.hang_up_timer = None;
         let endpoint = match endpoint {
@@ -479,13 +461,8 @@ impl GhostexGpuiApp {
 
     /// Hang up: gxserver answers `ended` and closes; the panel closes with it.
     pub(crate) fn hang_up_voice_agent(&mut self, cx: &mut gpui::Context<Self>) {
-        if self.voice_agent.link.is_none() {
-            self.close_voice_agent_panel(cx);
-            return;
-        }
-        // At once, not when gxserver answers.
-        self.stop_voice_agent_screen_share(cx);
         let Some(link) = self.voice_agent.link.as_ref() else {
+            self.close_voice_agent_panel(cx);
             return;
         };
         link.shared.streaming.store(false, Ordering::SeqCst);
@@ -499,7 +476,7 @@ impl GhostexGpuiApp {
                 if this.voice_agent.generation == generation
                     && this.voice_agent.phase == VoicePhase::Ending
                 {
-                    this.end_voice_agent_link(cx);
+                    this.end_voice_agent_link();
                     this.close_voice_agent_panel(cx);
                 }
             });
@@ -595,26 +572,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Sends a picture of the shared screen, instead of one that is still waiting to go.
-    pub(super) fn send_voice_agent_picture(&self, frame: String) {
-        if let Some(link) = &self.voice_agent.link
-            && self.voice_agent.phase == VoicePhase::Live
-        {
-            link.socket.send_latest(frame);
-        }
-    }
-
-    /// Takes back a picture that is still waiting to go: the share it is of is over.
-    pub(super) fn drop_waiting_voice_agent_picture(&self) {
-        if let Some(link) = &self.voice_agent.link {
-            link.socket.clear_latest();
-        }
-    }
-
-    /// Lets go of the socket, the audio and the shared screen, without telling gxserver the call is
-    /// over.
-    fn end_voice_agent_link(&mut self, cx: &mut gpui::Context<Self>) {
-        self.stop_voice_agent_screen_share(cx);
+    /// Lets go of the socket and the audio, without telling gxserver.
+    fn end_voice_agent_link(&mut self) {
         if let Some(link) = self.voice_agent.link.take() {
             link.shared.streaming.store(false, Ordering::SeqCst);
             if let Ok(mut playback) = link.shared.playback.lock() {
@@ -646,7 +605,7 @@ impl GhostexGpuiApp {
                     self.voice_agent.phase,
                     VoicePhase::Starting | VoicePhase::Live
                 );
-                self.end_voice_agent_link(cx);
+                self.end_voice_agent_link();
                 if was_ending {
                     self.close_voice_agent_panel(cx);
                     return;
@@ -662,14 +621,11 @@ impl GhostexGpuiApp {
                 }
             }
             VoiceMessage::AudioStarted => {}
-            VoiceMessage::Screen { asked, event } => {
-                return self.receive_voice_agent_screen(asked, event, cx);
-            }
             VoiceMessage::AudioFailed(error) => {
                 if let Some(link) = &self.voice_agent.link {
                     link.socket.send_json(&json!({ "type": "end" }));
                 }
-                self.end_voice_agent_link(cx);
+                self.end_voice_agent_link();
                 self.voice_agent.phase = VoicePhase::Ended;
                 let code = if error.refused_by_macos() {
                     "microphoneNotAllowed"
@@ -692,7 +648,7 @@ impl GhostexGpuiApp {
                     // The audio has stopped and is not started again: say so instead of going
                     // quiet.
                     link.socket.send_json(&json!({ "type": "end" }));
-                    self.end_voice_agent_link(cx);
+                    self.end_voice_agent_link();
                     self.voice_agent.phase = VoicePhase::Ended;
                     self.voice_agent.problem =
                         Some(VoiceProblem::new("microphone", MICROPHONE_KEPT_STOPPING));
@@ -729,7 +685,7 @@ impl GhostexGpuiApp {
                         if let Some(link) = &self.voice_agent.link {
                             link.socket.send_json(&json!({ "type": "end" }));
                         }
-                        self.end_voice_agent_link(cx);
+                        self.end_voice_agent_link();
                         self.voice_agent.phase = VoicePhase::Ended;
                         self.voice_agent.problem = Some(VoiceProblem::new(
                             "outdated",
@@ -768,8 +724,6 @@ impl GhostexGpuiApp {
                             .send_json(&json!({ "type": "mute", "muted": true }));
                     }
                 }
-                self.voice_agent.takes_screen = super::screen_share::SCREEN_SHARE_BUILT
-                    && event["screenShare"].as_bool() == Some(true);
                 self.voice_agent.call_mode_live = event["callModeLive"].as_bool() == Some(true);
                 let push_to_talk = event["callMode"].as_str() == Some("pushToTalk");
                 self.voice_agent.push_to_talk = push_to_talk;
@@ -955,7 +909,7 @@ impl GhostexGpuiApp {
             "ended" => {
                 let reason = text("reason");
                 let was_ending = self.voice_agent.phase == VoicePhase::Ending;
-                self.end_voice_agent_link(cx);
+                self.end_voice_agent_link();
                 if reason == "user" || was_ending {
                     self.close_voice_agent_panel(cx);
                     return;
@@ -983,7 +937,7 @@ impl GhostexGpuiApp {
 
     /// Closes the panel and forgets the finished conversation.
     pub(crate) fn close_voice_agent_panel(&mut self, cx: &mut gpui::Context<Self>) {
-        self.end_voice_agent_link(cx);
+        self.end_voice_agent_link();
         self.voice_agent.phase = VoicePhase::Idle;
         self.voice_agent.problem = None;
         self.voice_agent.focus = None;
