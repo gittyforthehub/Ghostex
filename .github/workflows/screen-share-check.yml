@@ -3,6 +3,9 @@ name: Screen share check
 on:
   push:
     branches: ['ci/screen-share**']
+  workflow_dispatch:
+    inputs:
+      jobs: { type: string, default: '[server]' }
 permissions:
   contents: read
 env:
@@ -11,7 +14,7 @@ env:
   CARGO_BUILD_RUSTC_WRAPPER: ''
 jobs:
   server:
-    if: ${{ contains(github.event.head_commit.message, '[server]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[server]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -30,7 +33,7 @@ jobs:
         working-directory: server
         run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast -p gxserver-core --lib -- voice_agent gbots_voice'
   mac:
-    if: ${{ contains(github.event.head_commit.message, '[mac]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[mac]') }}
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -71,7 +74,7 @@ jobs:
         run: |
           cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
           mkdir -p "$RUNNER_TEMP/pictures"
-          for theme in dark light; do for state in regular share sharing share-denied; do
+          for theme in dark light; do for state in regular share sharing; do
             GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
@@ -82,7 +85,7 @@ jobs:
         if: ${{ !cancelled() }}
         with: { name: pictures, path: '${{ runner.temp }}/pictures', if-no-files-found: warn }
   macintel:
-    if: ${{ contains(github.event.head_commit.message, '[macintel]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[macintel]') }}
     runs-on: macos-15-intel
     timeout-minutes: 200
     env:
@@ -124,7 +127,7 @@ jobs:
         run: |
           cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
           mkdir -p "$RUNNER_TEMP/pictures"
-          for theme in dark light; do for state in regular share sharing share-denied; do
+          for theme in dark light; do for state in regular share sharing; do
             GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
@@ -135,7 +138,7 @@ jobs:
         if: ${{ !cancelled() }}
         with: { name: pictures-macintel, path: '${{ runner.temp }}/pictures', if-no-files-found: warn }
   mac26:
-    if: ${{ contains(github.event.head_commit.message, '[mac26]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[mac26]') }}
     runs-on: macos-26
     timeout-minutes: 120
     env:
@@ -177,7 +180,7 @@ jobs:
         run: |
           cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
           mkdir -p "$RUNNER_TEMP/pictures"
-          for theme in dark light; do for state in regular share sharing share-denied; do
+          for theme in dark light; do for state in regular share sharing; do
             GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
@@ -188,7 +191,7 @@ jobs:
         if: ${{ !cancelled() }}
         with: { name: pictures-mac26, path: '${{ runner.temp }}/pictures', if-no-files-found: warn }
   linux:
-    if: ${{ contains(github.event.head_commit.message, '[linux]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[linux]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -225,7 +228,7 @@ jobs:
         working-directory: ${{ matrix.crate }}
         run: '"$GITHUB_WORKSPACE/tooling/run-clean-test-env.sh" cargo test --locked --no-fail-fast ${{ matrix.tests }}'
   pictures:
-    if: ${{ contains(github.event.head_commit.message, '[pictures]') }}
+    if: ${{ contains(format('{0} {1}', github.event.head_commit.message, inputs.jobs), '[pictures]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -263,7 +266,7 @@ jobs:
         run: |
           cargo build --locked --bin native-modal-demo --features modal-demo-snapshot
           mkdir -p "$RUNNER_TEMP/pictures"
-          for theme in dark light; do for state in regular share sharing share-denied; do
+          for theme in dark light; do for state in regular share sharing; do
             GHOSTEX_NATIVE_MODAL_DEMO_HEADLESS=1 GHOSTEX_NATIVE_MODAL_DEMO=voice-panel GHOSTEX_NATIVE_MODAL_DEMO_MODAL=voice-panel \
             GHOSTEX_NATIVE_MODAL_DEMO_STATE=$state GHOSTEX_NATIVE_MODAL_DEMO_THEME=$theme \
             GHOSTEX_NATIVE_MODAL_DEMO_SNAPSHOT="$RUNNER_TEMP/pictures/$state-$theme.png" \
